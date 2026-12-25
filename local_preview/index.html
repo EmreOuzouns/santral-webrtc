@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Santral WebRTC ve Canlı Çeviri Önizleme</title>
+  <script src="https://cdn.jsdelivr.net/npm/jssip@3.10.1/dist/jssip.min.js"></script>
+  <style>
+    :root { --bg:#0b1120; --panel:#111827; --alt:#1e293b; --border:#263248; --text:#f1f5f9; --muted:#94a3b8; --accent:#38bdf8; --green:#22c55e; --red:#ef4444; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: radial-gradient(circle at top right, #162447, var(--bg) 55%); color:var(--text); min-height:100vh; padding:20px; }
+    .wrap { max-width:1180px; margin:0 auto; }
+    header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; padding-bottom:16px; border-bottom:1px solid var(--border); margin-bottom:20px; }
+    .badges { display:flex; gap:8px; flex-wrap:wrap; }
+    .badge { padding:5px 10px; border-radius:999px; font-size:12px; font-weight:600; background:var(--alt); border:1px solid var(--border); color:var(--muted); }
+    .badge.ok { color:#86efac; border-color:rgba(34,197,94,.45); background:rgba(34,197,94,.12); }
+    .grid { display:grid; grid-template-columns: 300px 280px 1fr; gap:16px; }
+    @media (max-width:960px) { .grid { grid-template-columns:1fr; } }
+    .card { background:rgba(17,24,39,.9); border:1px solid var(--border); border-radius:14px; padding:18px; }
+    h2 { font-size:15px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; }
+    label { display:block; font-size:12px; color:var(--muted); margin:8px 0 4px; }
+    input, select { width:100%; padding:9px 11px; border-radius:9px; border:1px solid var(--border); background:#0f172a; color:var(--text); font-size:14px; }
+    .btn { padding:9px 13px; border-radius:9px; border:1px solid var(--border); background:var(--alt); color:var(--text); font-weight:600; cursor:pointer; font-size:13px; }
+    .btn-primary { background:var(--accent); color:#0b1120; border:none; }
+    .btn-green { background:var(--green); color:#052e16; border:none; }
+    .btn-red { background:var(--red); color:#fff; border:none; }
+    .row { display:flex; gap:8px; margin-top:10px; }
+    .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+    .chip { padding:6px 10px; border-radius:8px; border:1px solid var(--border); background:#0f172a; color:var(--text); font-size:12px; cursor:pointer; }
+    .chip.emergency { border-color:rgba(239,68,68,.5); background:rgba(239,68,68,.12); color:#fecaca; }
+    .live-stream-box { margin-top:14px; padding:14px; border-radius:12px; background:#0f172a; border:1px solid rgba(56,189,248,.4); }
+    .live-orig { font-size:13px; color:var(--muted); min-height:22px; margin-bottom:8px; }
+    .live-trans { font-size:17px; font-weight:600; color:#f8fafc; line-height:1.5; min-height:28px; }
+    .live-meta { display:flex; justify-content:space-between; align-items:center; font-size:11px; color:var(--accent); margin-bottom:6px; }
+    .log { font-family:monospace; font-size:12px; color:#bae6fd; margin-top:10px; max-height:110px; overflow:auto; }
+  </style>
+</head>
+<body>
+  <audio id="remoteAudio" autoplay playsinline></audio>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1 style="font-size:20px">Santral WebRTC ve Canlı Çeviri</h1>
+        <p style="font-size:12px;color:var(--muted)" id="subInfo">Yükleniyor...</p>
+      </div>
+      <div class="badges">
+        <span class="badge" id="bNcvav">NCVAV: ...</span>
+        <span class="badge" id="bClaude">Claude: ...</span>
+        <button class="btn" onclick="checkHealth()">Sistem Testi</button>
+      </div>
+    </header>
+
+    <div class="grid">
+      <section class="card">
+        <h2>SIP Oturumu <span class="badge" id="sipState">Çevrimdışı</span></h2>
+        <label>WebRTC Kullanıcı Adı (cls.ncvav.com)</label>
+        <input id="sipUser" value="901-SOLVEDEMO" />
+        <label>SIP Parola</label>
+        <input id="sipPass" type="password" placeholder="Dahili şifresi" />
+        <div class="row">
+          <button class="btn btn-primary" style="flex:1" onclick="sipConnect()">Santrale Bağlan</button>
+          <button class="btn btn-red" onclick="sipDisconnect()">Kes</button>
+        </div>
+        <div class="log" id="sipLog"></div>
+      </section>
+
+      <section class="card">
+        <h2>Softphone <span class="badge" id="callState">Hazır</span></h2>
+        <label>Aranacak Dahili / Numara</label>
+        <input id="dialTarget" value="902" />
+        <div class="row">
+          <button class="btn btn-green" style="flex:1" onclick="sipCall()">Sesli Ara</button>
+          <button class="btn btn-red" onclick="sipHangup()">Kapat</button>
+        </div>
+        <div class="row" id="incomingBox" style="display:none">
+          <button class="btn btn-green" style="flex:1" onclick="sipAnswer()">Gelen Aramayı Cevapla</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Beklemesiz Akan Çeviri (0ms Yan Cümle Kesmesi + Claude)</h2>
+        <div class="row" style="margin-top:0">
+          <select id="srcLang"><option value="tr-TR">Türkçe (TR)</option><option value="en-US">İngilizce (EN)</option></select>
+          <select id="tgtLang"><option value="en-US">İngilizce (EN)</option><option value="tr-TR">Türkçe (TR)</option><option value="de-DE">Almanca (DE)</option></select>
+        </div>
+        <div class="row">
+          <button class="btn btn-primary" id="sttBtn" onclick="toggleStt()">Konuşmaya Başla</button>
+          <button class="btn" id="cloneBtn" onclick="recordVoiceClone()">Sesini Klonla (8 sn)</button>
+          <label style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="autoTts" checked style="width:auto" /> Sesli Oku</label>
+          <label style="display:flex;align-items:center;gap:6px;margin:0" title="Kulaklıksız tek laptop hoparlöründe test ediyorsanız açın"><input type="checkbox" id="echoGuard" style="width:auto" /> Hoparlör Kilidi</label>
+          <label style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" id="voiceOnlyMode" onchange="toggleVoiceOnly()" style="width:auto" /> Sade Ses Modu</label>
+          <button class="btn" onclick="clearStream()">Temizle</button>
+        </div>
+        <div class="chips" id="quickChips"></div>
+
+        <!-- Sürekli Akan Tek Paragraf Canlı Altyazı Alanı (Sade Ses Modunda arka planda gizlenir) -->
+        <div class="live-stream-box" id="streamBox">
+          <div class="live-meta">
+            <span id="streamStatus">Hazır, durmadan konuşabilirsiniz</span>
+            <span id="latencyBadge">-</span>
+          </div>
+          <div class="live-orig" id="liveOrig">Konuşulan metin burada anında akacak...</div>
+          <div class="live-trans" id="liveTrans">Çevrilen cümleler burada tek akış halinde birleşecek...</div>
+        </div>
+
+        <div class="row">
+          <input id="manualText" placeholder="İsteğe bağlı manuel test cümlesi..." onkeydown="if(event.key==='Enter') sendManual()" />
+          <button class="btn btn-green" onclick="sendManual()">Çevir</button>
+        </div>
+      </section>
+    </div>
+  </div>
+
+<script>
+let cfg = { wssUrl: 'wss://cls.ncvav.com:4443/ws', sipDomain: 'cls.ncvav.com' };
+let ua = null, session = null, stt = null, listening = false;
+let committedOrig = '', interimOrig = '', flowingTrans = '', lastContext = '';
+let nextSeq = 0, flushSeq = 0;
+const orderedResults = new Map();
+
+const CLAUSE_WORDS = new Set(['ve','ama','fakat','çünkü','sonra','ancak','ayrıca','yüzden','için','and','but','because','then','so','however']);
+
+const logSip = (m) => {
+  const el = document.getElementById('sipLog');
+  el.innerHTML = `[${new Date().toLocaleTimeString('tr-TR')}] ${m}<br>` + el.innerHTML;
+};
+
+function renderStream() {
+  const origEl = document.getElementById('liveOrig');
+  const transEl = document.getElementById('liveTrans');
+  const fullOrig = [committedOrig, interimOrig].filter(Boolean).join(' ');
+  origEl.textContent = fullOrig || 'Konuşulan metin burada anında akacak...';
+  transEl.textContent = flowingTrans || 'Çevrilen cümleler burada tek akış halinde birleşecek...';
+}
+
+function clearStream() {
+  committedOrig = ''; interimOrig = ''; flowingTrans = ''; lastContext = '';
+  orderedResults.clear(); nextSeq = 0; flushSeq = 0;
+  renderStream();
+}
+
+async function init() {
+  cfg = await (await fetch('/api/config/webrtc')).json();
+  document.getElementById('subInfo').textContent = `WSS: ${cfg.wssUrl} · SIP: ${cfg.sipDomain} · 6G: ${cfg.sixGApiUrl}`;
+  const bN = document.getElementById('bNcvav');
+  bN.textContent = `NCVAV: ${cfg.apiConfigured ? 'Hazır' : 'Eksik'}`;
+  if (cfg.apiConfigured) bN.classList.add('ok');
+  const bC = document.getElementById('bClaude');
+  bC.textContent = `Claude: ${cfg.claudeConfigured ? 'Hazır' : 'Eksik'}`;
+  if (cfg.claudeConfigured) bC.classList.add('ok');
+
+  const ph = await (await fetch('/api/phrases')).json();
+  const box = document.getElementById('quickChips');
+  (ph.phrases || []).forEach(p => {
+    const b = document.createElement('button');
+    b.className = 'chip ' + (p.category || '');
+    b.textContent = p.labelTr;
+    b.onclick = () => enqueueDelta(p.labelTr);
+    box.appendChild(b);
+  });
+}
+
+async function checkHealth() {
+  const r = await (await fetch('/api/health')).json();
+  alert(`Sistem OK!\nNCVAV Token: ${r.apiConfigured}\nClaude API: ${r.claudeConfigured}\nCache Hits: ${r.cacheHits} | Claude Hits: ${r.claudeHits}`);
+}
+
+function sipConnect() {
+  sipDisconnect();
+  const user = document.getElementById('sipUser').value.trim();
+  const pass = document.getElementById('sipPass').value.trim();
+  if (!user || !pass) return alert('Kullanıcı adı ve parola girin.');
+  const socket = new JsSIP.WebSocketInterface(cfg.wssUrl);
+  ua = new JsSIP.UA({ sockets:[socket], uri:`sip:${user}@${cfg.sipDomain}`, authorization_user:user, password:pass, register:true, session_timers:false });
+  ua.on('connected', () => logSip('WSS bağlandı'));
+  ua.on('registered', () => { document.getElementById('sipState').textContent = 'Kayıtlı'; document.getElementById('sipState').className='badge ok'; logSip('REGISTER başarılı'); });
+  ua.on('registrationFailed', (e) => { document.getElementById('sipState').textContent = 'Hata'; logSip('REGISTER hatası: ' + (e.cause||'')); });
+  ua.on('newRTCSession', (e) => {
+    session = e.session;
+    if (e.originator === 'remote') {
+      document.getElementById('callState').textContent = 'Gelen Arama';
+      document.getElementById('incomingBox').style.display = 'flex';
+    }
+    session.on('confirmed', () => {
+      document.getElementById('callState').textContent = 'Görüşmede';
+      document.getElementById('incomingBox').style.display = 'none';
+      const pc = session.connection;
+      if (pc) pc.addEventListener('track', ev => { document.getElementById('remoteAudio').srcObject = ev.streams[0] || new MediaStream([ev.track]); });
+    });
+    session.on('ended', () => { document.getElementById('callState').textContent = 'Hazır'; document.getElementById('incomingBox').style.display = 'none'; session = null; });
+    session.on('failed', () => { document.getElementById('callState').textContent = 'Başarısız'; session = null; });
+  });
+  ua.start();
+}
+function sipDisconnect() { if (ua) { ua.stop(); ua = null; } document.getElementById('sipState').textContent='Çevrimdışı'; document.getElementById('sipState').className='badge'; }
+function sipCall() { if (!ua) return alert('Önce bağlanın.'); ua.call(`sip:${document.getElementById('dialTarget').value.trim()}@${cfg.sipDomain}`, { mediaConstraints:{ audio:true, video:false } }); }
+function sipAnswer() { if (session) session.answer({ mediaConstraints:{ audio:true, video:false } }); }
+function sipHangup() { if (session) session.terminate(); }
+
+let ttsMutedUntil = 0;
+let clonedVoiceId = '';
+
+function toggleVoiceOnly() {
+  const hidden = document.getElementById('voiceOnlyMode').checked;
+  document.getElementById('streamBox').style.display = hidden ? 'none' : 'block';
+}
+
+async function recordVoiceClone() {
+  const btn = document.getElementById('cloneBtn');
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const chunks = [];
+    const rec = new MediaRecorder(stream);
+    rec.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
+    rec.onstop = async () => {
+      stream.getTracks().forEach(t => t.stop());
+      btn.textContent = 'Klonlanıyor...';
+      const blob = new Blob(chunks, { type: 'audio/webm' });
+      const form = new FormData();
+      form.append('clip', blob, 'sample.webm');
+      form.append('name', 'User-Voice');
+      form.append('language', document.getElementById('srcLang').value.split('-')[0]);
+      const res = await (await fetch('/api/speech/clone', { method: 'POST', body: form })).json();
+      if (res.ok && res.voiceId) {
+        clonedVoiceId = res.voiceId;
+        btn.textContent = 'Klon Ses Aktif ✓';
+        btn.className = 'btn btn-green';
+      } else {
+        btn.textContent = 'Sesini Klonla (8 sn)';
+        alert(res.error || 'Klonlama için .env dosyasına CARTESIA_API_KEY ekleyin.');
+      }
+    };
+    rec.start();
+    let sec = 8;
+    btn.textContent = `Konuşun (${sec}s)...`;
+    const iv = setInterval(() => {
+      sec--;
+      if (sec > 0) btn.textContent = `Konuşun (${sec}s)...`;
+      else { clearInterval(iv); rec.stop(); }
+    }, 1000);
+  } catch (e) {
+    alert('Mikrofon açılamadı: ' + e.message);
+  }
+}
+
+async function speak(text, lang) {
+  if (!document.getElementById('autoTts').checked) return;
+  // Klon ses aktifse önce Cartesia Sonic (~80ms) ile kendi sesinde çal
+  if (clonedVoiceId) {
+    try {
+      ttsMutedUntil = Date.now() + 12000;
+      const resp = await fetch('/api/speech/tts', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, lang, voiceId: clonedVoiceId })
+      });
+      if (resp.ok) {
+        const url = URL.createObjectURL(await resp.blob());
+        const audio = new Audio(url);
+        audio.onended = () => { URL.revokeObjectURL(url); ttsMutedUntil = Date.now() + 500; };
+        audio.onerror = () => { URL.revokeObjectURL(url); ttsMutedUntil = Date.now() + 500; };
+        await audio.play();
+        return;
+      }
+    } catch {}
+    ttsMutedUntil = Date.now() + 300;
+  }
+  if (!('speechSynthesis' in window)) return;
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = lang;
+  u.onstart = () => { ttsMutedUntil = Date.now() + 12000; };
+  u.onend = () => { ttsMutedUntil = Date.now() + 500; };
+  u.onerror = () => { ttsMutedUntil = Date.now() + 500; };
+  speechSynthesis.speak(u);
+}
+
+// Sıralı Paralel Kuyruk: 1. parça çevrilirken 2. parça beklemez, sırası bozulmadan tek paragrafta birleşir
+async function enqueueDelta(chunk) {
+  const clean = chunk.trim();
+  if (!clean) return;
+  const seq = nextSeq++;
+  committedOrig = committedOrig ? (committedOrig + ' ' + clean) : clean;
+  renderStream();
+
+  const srcLang = document.getElementById('srcLang').value;
+  const tgtLang = document.getElementById('tgtLang').value;
+  document.getElementById('streamStatus').textContent = 'Çevriliyor (paralel akış)...';
+
+  try {
+    const res = await (await fetch('/api/translate-and-transmit', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ text: clean, sourceLang: srcLang, targetLang: tgtLang, context: lastContext })
+    })).json();
+
+    orderedResults.set(seq, res.ok ? res : { translatedText: '', translateLatencyMs: 0, engine: 'err' });
+    while (orderedResults.has(flushSeq)) {
+      const item = orderedResults.get(flushSeq);
+      orderedResults.delete(flushSeq);
+      flushSeq++;
+      if (item && item.translatedText) {
+        flowingTrans = flowingTrans ? (flowingTrans + ' ' + item.translatedText) : item.translatedText;
+        lastContext = item.translatedText;
+        document.getElementById('latencyBadge').textContent =
+          (item.engine === 'cache' ? 'Cache ' : 'Claude ') + item.translateLatencyMs + 'ms';
+        renderStream();
+        speak(item.translatedText, tgtLang);
+      }
+    }
+    document.getElementById('streamStatus').textContent = 'Dinleniyor (akış aktif)';
+  } catch (e) {
+    document.getElementById('streamStatus').textContent = 'Bağlantı hatası: ' + e.message;
+  }
+}
+
+function sendManual() {
+  const inp = document.getElementById('manualText');
+  if (!inp.value.trim()) return;
+  const v = inp.value.trim();
+  inp.value = '';
+  enqueueDelta(v);
+}
+
+function isClauseBreak(word) {
+  if (/[.,!?;:]$/.test(word)) return true;
+  return CLAUSE_WORDS.has(word.toLowerCase().replace(/[^a-zçğıöşü]/g, ''));
+}
+
+function toggleStt() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return alert('Chrome/Edge kullanın.');
+  if (listening && stt) {
+    listening = false; stt.stop();
+    document.getElementById('sttBtn').textContent = 'Konuşmaya Başla (Beklemesiz)';
+    document.getElementById('streamStatus').textContent = 'Durduruldu';
+    return;
+  }
+
+  stt = new SR();
+  stt.lang = document.getElementById('srcLang').value;
+  stt.continuous = true;
+  stt.interimResults = true;
+
+  const committedByIdx = new Map();
+  const recentSent = new Map();
+  let tailTimer = null;
+
+  const emitUnique = (chunk) => {
+    const clean = chunk.trim();
+    if (!clean) return;
+    const norm = clean.toLowerCase().replace(/[^\wçğıöşü\s]/g, '').replace(/\s+/g, ' ').trim();
+    if (!norm) return;
+    const now = Date.now();
+    for (const [k, ts] of recentSent.entries()) {
+      if (now - ts > 6000) recentSent.delete(k);
+    }
+    if (recentSent.has(norm)) return;
+    recentSent.set(norm, now);
+    enqueueDelta(clean);
+  };
+
+  stt.onresult = (e) => {
+    if (document.getElementById('echoGuard').checked && Date.now() < ttsMutedUntil) return;
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const item = e.results[i];
+      const txt = (item[0]?.transcript || '').trim();
+      if (!txt) continue;
+
+      const words = txt.split(/\s+/).filter(Boolean);
+      let committed = committedByIdx.get(i) || 0;
+      if (words.length < committed) committed = words.length;
+
+      // Uzun durmadan konuşmalarda tıkanmayı önle (bağlaçta en az 6 kelime veya 12 kelime limiti)
+      while (words.length - committed >= 6) {
+        const rem = words.slice(committed);
+        if (rem.length >= 12) {
+          committed += 12;
+          committedByIdx.set(i, committed);
+          if (tailTimer) { clearTimeout(tailTimer); tailTimer = null; }
+          emitUnique(rem.slice(0, 12).join(' '));
+          continue;
+        }
+        if (isClauseBreak(rem[rem.length - 1])) {
+          committed += rem.length;
+          committedByIdx.set(i, committed);
+          if (tailTimer) { clearTimeout(tailTimer); tailTimer = null; }
+          emitUnique(rem.join(' '));
+          continue;
+        }
+        break;
+      }
+
+      const tail = words.slice(committed).join(' ').trim();
+      if (item.isFinal) {
+        if (tailTimer) { clearTimeout(tailTimer); tailTimer = null; }
+        interimOrig = '';
+        if (tail) { committedByIdx.set(i, words.length); emitUnique(tail); }
+        renderStream();
+      } else {
+        interimOrig = tail;
+        renderStream();
+        if (tailTimer) clearTimeout(tailTimer);
+        if (tail) {
+          const expCount = committed, addCount = words.length - committed, idxSnap = i;
+          tailTimer = setTimeout(() => {
+            if ((committedByIdx.get(idxSnap) || 0) === expCount) {
+              committedByIdx.set(idxSnap, expCount + addCount);
+              interimOrig = '';
+              emitUnique(tail);
+            }
+          }, 750);
+        }
+      }
+    }
+  };
+
+  stt.onend = () => {
+    committedByIdx.clear();
+    if (listening) setTimeout(() => { if (listening) stt.start(); }, 200);
+  };
+
+  listening = true;
+  stt.start();
+  document.getElementById('sttBtn').textContent = 'Konuşmayı Durdur';
+  document.getElementById('streamStatus').textContent = 'Dinleniyor, konuşabilirsiniz';
+}
+
+init();
+</script>
+</body>
+</html>

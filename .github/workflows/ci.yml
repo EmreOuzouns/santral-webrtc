@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          npm ci --prefix server
+          npm ci --prefix client
+
+      - name: Server typecheck, test and build
+        env:
+          SIXG_MODE: local
+        run: |
+          npm run typecheck --prefix server
+          npm test --prefix server
+          npm run build --prefix server
+
+      - name: Client typecheck, test and build
+        run: |
+          npm run typecheck --prefix client
+          npm test --prefix client
+          npm run build --prefix client
