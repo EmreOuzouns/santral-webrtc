@@ -9,6 +9,15 @@ import { SipPhoneEngine, type SipPhoneSnapshot } from '../core/SipPhoneEngine';
 
 export type PhoneMode = 'local' | 'sip';
 
+function buildSameOriginWsUrl(path: string): string {
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}${path}`;
+}
+
+function isLocalUrl(url: string): boolean {
+  return /^wss?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(url.trim());
+}
+
 export function useSipPhone(onPeerSubtitle?: (payload: PeerSubtitlePayload) => void) {
   const sipRef = useRef<SipPhoneEngine | null>(null);
   const localRef = useRef<LocalWebRtcEngine | null>(null);
@@ -33,9 +42,9 @@ export function useSipPhone(onPeerSubtitle?: (payload: PeerSubtitlePayload) => v
   const [config, setConfig] = useState<WebRtcConfig>({
     wssUrl: 'wss://cls.ncvav.com:4443/ws',
     sipDomain: 'cls.ncvav.com',
-    signalingWsUrl: 'ws://localhost:3001/ws/webrtc',
+    signalingWsUrl: buildSameOriginWsUrl('/ws/webrtc'),
     stunServers: ['stun:stun.l.google.com:19302'],
-    sixGWsUrl: 'ws://localhost:3001/ws/6g/stream',
+    sixGWsUrl: buildSameOriginWsUrl('/ws/6g/stream'),
     sixGApiUrl: 'http://localhost:3001',
     sixGMode: 'local',
     apiConfigured: false,
@@ -68,7 +77,18 @@ export function useSipPhone(onPeerSubtitle?: (payload: PeerSubtitlePayload) => v
     api
       .getWebRtcConfig()
       .then((cfg) => {
-        setConfig(cfg);
+        const signalingWsUrl = isLocalUrl(cfg.signalingWsUrl)
+          ? buildSameOriginWsUrl('/ws/webrtc')
+          : cfg.signalingWsUrl;
+        const sixGWsUrl =
+          cfg.sixGMode === 'local' || isLocalUrl(cfg.sixGWsUrl)
+            ? buildSameOriginWsUrl('/ws/6g/stream')
+            : cfg.sixGWsUrl;
+        setConfig({
+          ...cfg,
+          signalingWsUrl,
+          sixGWsUrl,
+        });
         setConfigError(null);
       })
       .catch((err) => {

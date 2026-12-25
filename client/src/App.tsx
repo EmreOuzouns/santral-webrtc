@@ -1,41 +1,59 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   BarChart3,
-  ChevronDown,
-  ChevronRight,
-  Languages,
-  LayoutDashboard,
+  Command,
+  LogIn,
+  LogOut,
   Mic,
   MicOff,
-  PanelLeft,
+  Moon,
   Phone,
   Radio,
-  RefreshCw,
+  Settings,
+  Sun,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { api, type ChannelConfig } from './core/api';
 import type { PeerSubtitlePayload } from './core/LocalWebRtcEngine';
+import { AudioWaveform } from './components/AudioWaveform';
+import { CommandPalette, type CommandItem } from './components/CommandPalette';
 import { DiagnosticsModal } from './components/DiagnosticsModal';
 import { IncomingCallModal } from './components/IncomingCallModal';
 import { KpiStrip } from './components/KpiStrip';
 import { LiveStatusPanel } from './components/LiveStatusPanel';
 import { RegisterPanel } from './components/RegisterPanel';
+import { RfLinkStage } from './components/RfLinkStage';
 import { Softphone } from './components/Softphone';
 import { TranslationTable } from './components/TranslationTable';
 import { TransmissionTimeline } from './components/TransmissionTimeline';
 import { useSipPhone } from './hooks/useSipPhone';
 import { useVoiceTranslation } from './hooks/useVoiceTranslation';
 
-type WorkspaceView = 'overview' | 'phone' | 'translation';
+type WorkspaceTab = 'call' | 'sixg' | 'settings';
+type ThemeMode = 'light' | 'dark';
+
+const THEME_STORAGE_KEY = 'santral_theme_v2';
 
 const LANGUAGES = [
-  { code: 'tr-TR', label: 'Türkçe (TR)' },
-  { code: 'en-US', label: 'İngilizce (EN)' },
-  { code: 'de-DE', label: 'Almanca (DE)' },
-  { code: 'fr-FR', label: 'Fransızca (FR)' },
-  { code: 'es-ES', label: 'İspanyolca (ES)' },
-  { code: 'ar-SA', label: 'Arapça (AR)' },
+  { code: 'tr-TR', label: 'TR · Türkçe' },
+  { code: 'en-US', label: 'EN · İngilizce' },
+  { code: 'de-DE', label: 'DE · Almanca' },
+  { code: 'fr-FR', label: 'FR · Fransızca' },
+  { code: 'es-ES', label: 'ES · İspanyolca' },
+  { code: 'ar-SA', label: 'AR · Arapça' },
 ];
+
+function loadInitialTheme(): ThemeMode {
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'dark' || saved === 'light') return saved;
+  } catch {
+    // localStorage erişilemezse temiz beyaz varsayılan
+  }
+  return 'light';
+}
 
 export function App() {
   const pushPeerRef = useRef<((p: PeerSubtitlePayload) => void) | null>(null);
@@ -73,10 +91,15 @@ export function App() {
   );
   pushPeerRef.current = translation.pushPeerSubtitle;
 
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [activeView, setActiveView] = useState<WorkspaceView>('overview');
+  const [theme, setTheme] = useState<ThemeMode>(loadInitialTheme);
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('call');
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
   const [refreshSignal, setRefreshSignal] = useState(0);
+
+  // Ortak dahili bilgisi (üst hızlı şeritte ve ayarlar sekmesinde senkron)
+  const [extension, setExtension] = useState('101');
+  const [displayName, setDisplayName] = useState('Kullanici 101');
 
   const [channelCfg, setChannelCfg] = useState<ChannelConfig>({
     band: 'thz',
@@ -85,395 +108,353 @@ export function App() {
   });
 
   useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // yoksay
+    }
+  }, [theme]);
+
+  useEffect(() => {
     if (config.channelConfig) {
       setChannelCfg(config.channelConfig);
     }
   }, [config.channelConfig]);
 
-  const [openGroups, setOpenGroups] = useState({
-    network: true,
-    sip: true,
-    speech: true,
-  });
-
-  const toggleGroup = (key: keyof typeof openGroups) => {
-    setOpenGroups((prev) => ({ ...prev, [key]: !prev[key] }));
-  };
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const sixGMode = config.sixGMode || 'local';
-  const isOutage = translation.telemetry?.scenario === 'outage';
+  const isConnected =
+    snapshot.registrationState === 'registered' ||
+    snapshot.registrationState === 'connecting' ||
+    snapshot.registrationState === 'connected';
 
-  const handleSwapLanguages = () => {
+  const handleSwapLanguages = useCallback(() => {
     const prev = translation.sourceLang;
     translation.setSourceLang(translation.targetLang);
     translation.setTargetLang(prev);
+  }, [translation]);
+
+  const applyChannelUpdate = useCallback(
+    (partial: Partial<ChannelConfig>) => {
+      setChannelCfg((prev) => ({ ...prev, ...partial }));
+      if (sixGMode === 'local') {
+        void api.updateSixGChannel(partial);
+      }
+    },
+    [sixGMode],
+  );
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
+  }, []);
+
+  const handleQuickConnect = () => {
+    if (isConnected) {
+      disconnect();
+      return;
+    }
+    if (phoneMode === 'sip') {
+      setActiveTab('settings');
+      return;
+    }
+    if (!extension.trim()) return;
+    connect(extension.trim(), '', displayName.trim() || `Dahili ${extension.trim()}`);
   };
 
-  const applyChannelUpdate = (partial: Partial<ChannelConfig>) => {
-    const next = { ...channelCfg, ...partial };
-    setChannelCfg(next);
-    if (sixGMode === 'local') {
-      void api.updateSixGChannel(partial);
+  const commands = useMemo<CommandItem[]>(() => {
+    const items: CommandItem[] = [
+      {
+        id: 'tab-call',
+        group: 'Sekme',
+        label: 'Arama ve Çeviri',
+        run: () => setActiveTab('call'),
+      },
+      {
+        id: 'tab-sixg',
+        group: 'Sekme',
+        label: '6G Sinyal Sahnesi',
+        run: () => setActiveTab('sixg'),
+      },
+      {
+        id: 'tab-settings',
+        group: 'Sekme',
+        label: 'Kayıtlar ve Ayarlar',
+        run: () => setActiveTab('settings'),
+      },
+      {
+        id: 'band-thz',
+        group: '6G Bandı',
+        label: '6G THz (140 GHz)',
+        run: () => {
+          applyChannelUpdate({ band: 'thz' });
+          setActiveTab('sixg');
+        },
+      },
+      {
+        id: 'band-mmwave',
+        group: '6G Bandı',
+        label: 'mmWave (28 GHz)',
+        run: () => {
+          applyChannelUpdate({ band: 'mmwave' });
+          setActiveTab('sixg');
+        },
+      },
+      {
+        id: 'band-sub6',
+        group: '6G Bandı',
+        label: 'Sub-6GHz (3.5 GHz)',
+        run: () => {
+          applyChannelUpdate({ band: 'sub6' });
+          setActiveTab('sixg');
+        },
+      },
+      {
+        id: 'band-ntn',
+        group: '6G Bandı',
+        label: 'LEO Uydu (20 GHz)',
+        run: () => {
+          applyChannelUpdate({ band: 'ntn' });
+          setActiveTab('sixg');
+        },
+      },
+      {
+        id: 'env-los',
+        group: 'Ortam',
+        label: 'Açık Görüş (LoS)',
+        run: () => applyChannelUpdate({ environment: 'los' }),
+      },
+      {
+        id: 'env-nlos',
+        group: 'Ortam',
+        label: 'Bina Engeli (NLoS)',
+        run: () => applyChannelUpdate({ environment: 'nlos' }),
+      },
+      {
+        id: 'env-rain',
+        group: 'Ortam',
+        label: 'Yoğun Yağmur',
+        run: () => applyChannelUpdate({ environment: 'rain' }),
+      },
+      {
+        id: 'env-outage',
+        group: 'Ortam',
+        label: 'Afet Çöküşü (Fallback)',
+        run: () => applyChannelUpdate({ environment: 'outage' }),
+      },
+      {
+        id: 'open-diagnostics',
+        group: 'Araçlar',
+        label: 'Kanal Bütçesi ve Karşılaştırma',
+        run: () => setDiagnosticsOpen(true),
+      },
+      {
+        id: 'toggle-stt',
+        group: 'Ses',
+        label: translation.isListening ? 'Mikrofonu Durdur' : 'Canlı Mikrofon Başlat',
+        run: () => translation.toggleListening(),
+      },
+      {
+        id: 'toggle-theme',
+        group: 'Tema',
+        label: theme === 'light' ? 'Koyu temaya geç' : 'Açık temaya geç',
+        run: toggleTheme,
+      },
+    ];
+
+    for (const phrase of translation.quickPhrases.slice(0, 6)) {
+      items.push({
+        id: `phrase-${phrase.id}`,
+        group: 'Hızlı İfade',
+        label: phrase.labelTr,
+        hint: 'Gönder',
+        run: () => translation.sendQuickPhrase(phrase),
+      });
     }
-  };
+
+    return items;
+  }, [applyChannelUpdate, translation, theme, toggleTheme]);
 
   return (
-    <div className="app-frame">
-      {/* Uzak WebRTC ses akışının çalınacağı gizli audio elementi */}
+    <div className="app-shell">
       <audio ref={audioRef} autoPlay playsInline />
 
-      {/* Üst Şerit */}
+      {/* Üst Şerit: Temiz Beyaz, Tek Satır */}
       <header className="topbar">
-        <div className="topbar-left">
-          <button
-            type="button"
-            className="sidebar-toggle"
-            onClick={() => setSidebarOpen((v) => !v)}
-          >
-            <PanelLeft size={16} /> Panel
-          </button>
-
-          <div className="topbar-brand">
-            <div className="topbar-logo">
+        <div className="topbar-inner">
+          <div className="brand">
+            <div className="brand-mark">
               <Radio size={18} />
             </div>
             <div>
-              <div className="topbar-title">Santral WebRTC</div>
-              <div className="topbar-sub">
-                {phoneMode === 'local' ? 'Yerel P2P WebRTC' : config.sipDomain} ·{' '}
-                {translation.telemetry?.bandLabel || '6G Fiziksel Kanal'}
-              </div>
+              <div className="brand-name">Santral WebRTC</div>
+              <div className="brand-sub">Sesli Arama ve 6G Çeviri</div>
             </div>
           </div>
-        </div>
 
-        {/* Çalışma Alanı Kategori Sekmeleri */}
-        <nav className="topbar-nav" aria-label="Çalışma alanı kategorileri">
-          <button
-            type="button"
-            className={`topbar-pill-btn ${activeView === 'overview' ? 'active' : ''}`}
-            onClick={() => setActiveView('overview')}
-          >
-            <LayoutDashboard size={14} /> Genel Bakış
-          </button>
-          <button
-            type="button"
-            className={`topbar-pill-btn ${activeView === 'phone' ? 'active' : ''}`}
-            onClick={() => setActiveView('phone')}
-          >
-            <Phone size={14} /> Sesli Arama
-          </button>
-          <button
-            type="button"
-            className={`topbar-pill-btn ${activeView === 'translation' ? 'active' : ''}`}
-            onClick={() => setActiveView('translation')}
-          >
-            <Languages size={14} /> Çeviri ve 6G
-          </button>
-        </nav>
+          <nav className="main-tabs" aria-label="Ana sekmeler">
+            <button
+              type="button"
+              className={`main-tab ${activeTab === 'call' ? 'active' : ''}`}
+              onClick={() => setActiveTab('call')}
+            >
+              <Phone size={15} /> Arama ve Çeviri
+            </button>
+            <button
+              type="button"
+              className={`main-tab ${activeTab === 'sixg' ? 'active' : ''}`}
+              onClick={() => setActiveTab('sixg')}
+            >
+              <Radio size={15} /> 6G Sinyal Sahnesi
+            </button>
+            <button
+              type="button"
+              className={`main-tab ${activeTab === 'settings' ? 'active' : ''}`}
+              onClick={() => setActiveTab('settings')}
+            >
+              <Settings size={15} /> Kayıtlar ve Ayarlar
+            </button>
+          </nav>
 
-        {/* Sağ Durum ve Hızlı İşlemler */}
-        <div className="topbar-status">
-          <span
-            className={`topbar-dot-pill ${snapshot.registrationState === 'registered' ? 'ok' : ''}`}
-          >
-            <span className="status-dot" /> {phoneMode === 'local' ? 'P2P' : 'SIP'}:{' '}
-            {snapshot.registrationState === 'registered' ? snapshot.extension : 'Kapalı'}
-          </span>
-          <span
-            className={`topbar-dot-pill ${translation.sixGWsState === 'connected' ? 'ok' : 'warn'}`}
-          >
-            <span className="status-dot" /> 6G WS:{' '}
-            {translation.sixGWsState === 'connected' ? 'Bağlı' : 'Bekliyor'}
-          </span>
-          <button
-            type="button"
-            className="topbar-pill-btn"
-            onClick={() => setDiagnosticsOpen(true)}
-          >
-            <BarChart3 size={14} /> Karşılaştır
-          </button>
+          <div className="topbar-right">
+            <span className={`status-pill ${snapshot.registrationState === 'registered' ? 'ok' : ''}`}>
+              <span className="dot" />
+              {snapshot.registrationState === 'registered' ? `Dahili ${snapshot.extension}` : 'Bağlı değil'}
+            </span>
+            <span className={`status-pill ${translation.sixGWsState === 'connected' ? 'ok' : 'warn'}`}>
+              <span className="dot" />
+              {translation.sixGWsState === 'connected' ? '6G Hazır' : '6G Bekliyor'}
+            </span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setCmdOpen(true)}
+              title="Hızlı Komutlar (Ctrl+K)"
+            >
+              <Command size={13} /> <span className="hide-mobile">Ctrl+K</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm icon-btn"
+              onClick={toggleTheme}
+              aria-label={theme === 'light' ? 'Koyu temaya geç' : 'Açık temaya geç'}
+              title={theme === 'light' ? 'Koyu tema' : 'Açık tema'}
+            >
+              {theme === 'light' ? <Moon size={15} /> : <Sun size={15} />}
+            </button>
+          </div>
         </div>
       </header>
 
-      <div className="app-body">
-        {/* Kategorileşmiş Sol Kontrol Paneli */}
-        <aside className={`sidebar ${sidebarOpen ? '' : 'collapsed'}`}>
-          {/* 1. Fiziksel 6G Kanalı */}
-          <div className="sidebar-group">
-            <button
-              type="button"
-              className="sidebar-group-head"
-              onClick={() => toggleGroup('network')}
-            >
-              <span className="sidebar-group-title">
-                {openGroups.network ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                1. Fiziksel 6G Kanalı
-              </span>
-              <span className={`sidebar-mini-tag ${isOutage ? 'danger' : 'ok'}`}>
-                {isOutage ? 'FALLBACK' : channelCfg.band.toUpperCase()}
-              </span>
-            </button>
-
-            {openGroups.network && (
-              <div className="sidebar-group-body">
-                <div className="sidebar-field">
-                  <label>Frekans Bandı</label>
-                  <select
-                    className="sidebar-select"
-                    value={channelCfg.band}
-                    disabled={sixGMode !== 'local'}
-                    onChange={(e) =>
-                      applyChannelUpdate({ band: e.target.value as ChannelConfig['band'] })
-                    }
-                  >
-                    <option value="thz">6G THz (140 GHz / 2 GHz BW)</option>
-                    <option value="mmwave">mmWave (28 GHz / 400 MHz)</option>
-                    <option value="sub6">Sub-6GHz (3.5 GHz / 100 MHz)</option>
-                    <option value="ntn">LEO Uydu NTN (20 GHz / 550 km)</option>
-                  </select>
-                </div>
-
-                <div className="sidebar-field">
-                  <label>
-                    <span>Mesafe {channelCfg.band === 'ntn' ? '(Yer Ofseti)' : ''}</span>
-                    <span className="mono">{channelCfg.distanceM} m</span>
-                  </label>
-                  <input
-                    className="sidebar-range"
-                    type="range"
-                    min="10"
-                    max="1000"
-                    step="10"
-                    disabled={sixGMode !== 'local'}
-                    value={channelCfg.distanceM}
-                    onChange={(e) => applyChannelUpdate({ distanceM: Number(e.target.value) })}
-                  />
-                </div>
-
-                <div className="sidebar-field">
-                  <label>Ortam Koşulu</label>
-                  <select
-                    className="sidebar-select"
-                    value={channelCfg.environment}
-                    disabled={sixGMode !== 'local'}
-                    onChange={(e) =>
-                      applyChannelUpdate({
-                        environment: e.target.value as ChannelConfig['environment'],
-                      })
-                    }
-                  >
-                    <option value="los">Açık Görüş (LoS)</option>
-                    <option value="nlos">Bina Engeli (NLoS)</option>
-                    <option value="rain">Yoğun Yağmur</option>
-                    <option value="outage">Afet Çöküşü (Fallback)</option>
-                  </select>
-                </div>
-
-                <div className="sidebar-row">
-                  <button
-                    type="button"
-                    className="sidebar-btn-ghost"
-                    style={{ flex: 1 }}
-                    onClick={() => setDiagnosticsOpen(true)}
-                  >
-                    <BarChart3 size={13} /> Kanal Bütçesi
-                  </button>
-                  <button
-                    type="button"
-                    className="sidebar-btn-ghost"
-                    onClick={translation.reconnectSixG}
-                    title={`Yeniden bağlan: ${config.sixGWsUrl}`}
-                  >
-                    <RefreshCw size={13} />
-                  </button>
-                </div>
-              </div>
-            )}
+      <main className="page-container">
+        {configError && (
+          <div className="alert">
+            Sunucuya ulaşılamadı ({configError}). <code>http://localhost:3001</code> adresini kontrol edin.
           </div>
+        )}
 
-          {/* 2. Sesli Arama Hesabı (Yerel P2P WebRTC / Harici SIP) */}
-          <div className="sidebar-group">
-            <button
-              type="button"
-              className="sidebar-group-head"
-              onClick={() => toggleGroup('sip')}
-            >
-              <span className="sidebar-group-title">
-                {openGroups.sip ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                2. Sesli Arama Bağlantısı
-              </span>
-              <span
-                className={`sidebar-mini-tag ${
-                  snapshot.registrationState === 'registered' ? 'ok' : ''
-                }`}
-              >
-                {snapshot.registrationState === 'registered' ? 'BAĞLI' : 'KAPALI'}
-              </span>
-            </button>
-
-            {openGroups.sip && (
-              <div className="sidebar-group-body">
-                <RegisterPanel
-                  phoneMode={phoneMode}
-                  onPhoneModeChange={setPhoneMode}
-                  registrationState={snapshot.registrationState}
-                  sipDomain={config.sipDomain}
-                  apiConfigured={config.apiConfigured}
-                  onConnect={connect}
-                  onDisconnect={disconnect}
-                  onExtensionCreated={() => setRefreshSignal((n) => n + 1)}
+        {/* ==================== SEKME 1: ARAMA VE ÇEVİRİ ==================== */}
+        {activeTab === 'call' && (
+          <div className="tab-stack">
+            {/* İnce Hızlı Bağlantı ve Dil Şeridi */}
+            <section className="card quick-bar" aria-label="Hızlı bağlantı ve mikrofon">
+              <div className="quick-bar-group">
+                <label className="quick-bar-label" htmlFor="quick-ext-input">
+                  Dahili
+                </label>
+                <input
+                  id="quick-ext-input"
+                  className="input quick-ext-input mono"
+                  value={extension}
+                  onChange={(e) => setExtension(e.target.value)}
+                  disabled={isConnected}
+                  placeholder="101"
                 />
+                <button
+                  type="button"
+                  className={`btn ${isConnected ? 'btn-danger' : 'btn-primary'}`}
+                  onClick={handleQuickConnect}
+                >
+                  {isConnected ? <LogOut size={15} /> : <LogIn size={15} />}
+                  {isConnected ? 'Çıkış' : 'Odaya Bağlan'}
+                </button>
               </div>
-            )}
-          </div>
 
-          {/* 3. Dil ve Ses Ayarları */}
-          <div className="sidebar-group">
-            <button
-              type="button"
-              className="sidebar-group-head"
-              onClick={() => toggleGroup('speech')}
-            >
-              <span className="sidebar-group-title">
-                {openGroups.speech ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                3. Dil ve Ses Ayarları
-              </span>
-              <span className="sidebar-mini-tag mono">
-                {translation.sourceLang.slice(0, 2).toUpperCase()}-
-                {translation.targetLang.slice(0, 2).toUpperCase()}
-              </span>
-            </button>
-
-            {openGroups.speech && (
-              <div className="sidebar-group-body">
-                <div className="sidebar-field">
-                  <label>
-                    <span>Konuşma Dili (STT)</span>
-                    <button
-                      type="button"
-                      className="sidebar-btn-ghost"
-                      style={{ padding: '2px 6px', fontSize: '0.7rem' }}
-                      onClick={handleSwapLanguages}
-                      title="Dilleri değiştir"
-                    >
-                      <ArrowLeftRight size={11} /> Değiştir
-                    </button>
-                  </label>
-                  <select
-                    className="sidebar-select"
-                    value={translation.sourceLang}
-                    onChange={(e) => translation.setSourceLang(e.target.value)}
-                  >
-                    {LANGUAGES.map((l) => (
-                      <option key={l.code} value={l.code}>
-                        {l.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="sidebar-field">
-                  <label>Hedef Dil (Çeviri / TTS)</label>
-                  <select
-                    className="sidebar-select"
-                    value={translation.targetLang}
-                    onChange={(e) => translation.setTargetLang(e.target.value)}
-                  >
-                    {LANGUAGES.map((l) => (
-                      <option key={l.code} value={l.code}>
-                        {l.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="sidebar-field">
-                  <label>Acil Fallback Telefonu</label>
-                  <input
-                    className="sidebar-input"
-                    value={translation.targetPhone}
-                    onChange={(e) => translation.setTargetPhone(e.target.value)}
-                    placeholder="905XXXXXXXXX"
-                  />
-                </div>
-
-                <div className="sidebar-field">
-                  <label>
-                    <span>TTS Konuşma Hızı</span>
-                    <span className="mono">{translation.ttsRate.toFixed(2)}x</span>
-                  </label>
-                  <input
-                    className="sidebar-range"
-                    type="range"
-                    min="0.7"
-                    max="1.5"
-                    step="0.05"
-                    value={translation.ttsRate}
-                    onChange={(e) => translation.setTtsRate(Number(e.target.value))}
-                  />
-                </div>
-
-                <label className="sidebar-toggle-row">
-                  <span>Otomatik TTS Seslendirme</span>
-                  <input
-                    type="checkbox"
-                    checked={translation.autoSpeak}
-                    onChange={() => translation.setAutoSpeak((v) => !v)}
-                  />
-                </label>
-
-                <label className="sidebar-toggle-row">
-                  <span>Hızlı İfadede Yerel TTS</span>
-                  <input
-                    type="checkbox"
-                    checked={translation.speakLocalOnQuick}
-                    onChange={() => translation.setSpeakLocalOnQuick((v) => !v)}
-                  />
-                </label>
+              <div className="quick-bar-group">
+                <select
+                  className="input quick-lang-select"
+                  value={translation.sourceLang}
+                  onChange={(e) => translation.setSourceLang(e.target.value)}
+                  aria-label="Konuşma dili"
+                >
+                  {LANGUAGES.map((l) => (
+                    <option key={l.code} value={l.code}>
+                      {l.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm icon-btn"
+                  onClick={handleSwapLanguages}
+                  title="Dilleri değiştir"
+                  aria-label="Dilleri değiştir"
+                >
+                  <ArrowLeftRight size={14} />
+                </button>
+                <select
+                  className="input quick-lang-select"
+                  value={translation.targetLang}
+                  onChange={(e) => translation.setTargetLang(e.target.value)}
+                  aria-label="Hedef dil"
+                >
+                  {LANGUAGES.map((l) => (
+                    <option key={l.code} value={l.code}>
+                      {l.label}
+                    </option>
+                  ))}
+                </select>
               </div>
-            )}
-          </div>
 
-          {/* Alt Ana Aksiyon */}
-          <button
-            type="button"
-            className={`sidebar-cta ${translation.isListening ? 'listening' : ''}`}
-            onClick={translation.toggleListening}
-          >
-            {translation.isListening ? <MicOff size={16} /> : <Mic size={16} />}
-            {translation.isListening ? 'STT DİNLEMEYİ DURDUR' : 'CANLI STT BAŞLAT'}
-          </button>
-        </aside>
+              <div className="quick-bar-group">
+                {translation.isListening && (
+                  <div className="quick-bar-wave">
+                    <AudioWaveform level={audioLevel} active={false} listening compact />
+                  </div>
+                )}
+                <button
+                  type="button"
+                  className={`btn ${translation.isListening ? 'btn-danger' : 'btn-primary'}`}
+                  onClick={translation.toggleListening}
+                >
+                  {translation.isListening ? <MicOff size={15} /> : <Mic size={15} />}
+                  {translation.isListening ? 'Durdur' : 'Canlı Mikrofon'}
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-ghost icon-btn ${translation.autoSpeak ? 'active' : ''}`}
+                  onClick={() => translation.setAutoSpeak((v) => !v)}
+                  title={translation.autoSpeak ? 'Otomatik seslendirme açık' : 'Otomatik seslendirme kapalı'}
+                  aria-label="Otomatik seslendirme"
+                >
+                  {translation.autoSpeak ? <Volume2 size={16} /> : <VolumeX size={16} />}
+                </button>
+              </div>
+            </section>
 
-        {/* Sağ Ana Çalışma Alanı */}
-        <main className="workspace">
-          {configError && (
-            <div className="alert">
-              Backend sunucusuna ulaşılamadı ({configError}). Sunucunun <code>http://localhost:3001</code>{' '}
-              adresinde çalıştığından emin olun.
-            </div>
-          )}
-
-          <KpiStrip
-            telemetry={translation.telemetry}
-            subtitles={translation.subtitles}
-            cacheHits={translation.cacheHits}
-            claudeHits={translation.claudeHits}
-            freeApiHits={translation.freeApiHits}
-            sixGMode={sixGMode}
-          />
-
-          {activeView !== 'phone' && (
-            <TransmissionTimeline
-              subtitles={translation.subtitles}
-              scenario={translation.telemetry?.scenario || null}
-            />
-          )}
-
-          {activeView === 'overview' && (
-            <div className="workspace-lower">
-              <div className="left-stack">
+            {/* Ana 2 Alan: Solda Telefon + Çevrimiçi Dahililer, Sağda Canlı Çeviri Akışı */}
+            <div className="two-col-main">
+              <div className="col-stack">
                 <Softphone
                   phoneMode={phoneMode}
                   snapshot={snapshot}
@@ -496,10 +477,12 @@ export function App() {
                   refreshSignal={refreshSignal}
                   fallbackSignal={translation.fallbackSignal}
                   onQuickCall={call}
+                  compactPeersOnly
                 />
               </div>
 
               <TranslationTable
+                mode="chat"
                 quickPhrases={translation.quickPhrases}
                 isTranslating={translation.isTranslating}
                 interimText={translation.interimText}
@@ -515,21 +498,117 @@ export function App() {
                 onClearSubtitles={translation.clearSubtitles}
               />
             </div>
-          )}
+          </div>
+        )}
 
-          {activeView === 'phone' && (
-            <div className="workspace-phone-grid">
-              <Softphone
-                phoneMode={phoneMode}
-                snapshot={snapshot}
-                audioLevel={audioLevel}
-                callDurationSec={callDurationSec}
-                onCall={call}
-                onHangup={hangup}
-                onToggleMute={toggleMute}
-                onToggleHold={toggleHold}
-                onSendDtmf={sendDtmf}
-              />
+        {/* ==================== SEKME 2: 6G SİNYAL SAHNESİ ==================== */}
+        {activeTab === 'sixg' && (
+          <div className="tab-stack">
+            <KpiStrip
+              telemetry={translation.telemetry}
+              subtitles={translation.subtitles}
+              cacheHits={translation.cacheHits}
+              claudeHits={translation.claudeHits}
+              freeApiHits={translation.freeApiHits}
+              sixGMode={sixGMode}
+            />
+
+            <RfLinkStage
+              channelCfg={channelCfg}
+              telemetry={translation.telemetry}
+              sixGMode={sixGMode}
+              onUpdateChannel={applyChannelUpdate}
+              onOpenDiagnostics={() => setDiagnosticsOpen(true)}
+            />
+
+            <TransmissionTimeline
+              subtitles={translation.subtitles}
+              scenario={translation.telemetry?.scenario || null}
+            />
+          </div>
+        )}
+
+        {/* ==================== SEKME 3: KAYITLAR VE AYARLAR ==================== */}
+        {activeTab === 'settings' && (
+          <div className="two-col-main">
+            <div className="col-stack">
+              <section className="card">
+                <div className="card-head">
+                  <div className="card-title">
+                    <Settings size={16} /> Bağlantı ve Ses Ayarları
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setDiagnosticsOpen(true)}
+                  >
+                    <BarChart3 size={13} /> Kanal Bütçesi
+                  </button>
+                </div>
+
+                <RegisterPanel
+                  phoneMode={phoneMode}
+                  onPhoneModeChange={setPhoneMode}
+                  registrationState={snapshot.registrationState}
+                  sipDomain={config.sipDomain}
+                  apiConfigured={config.apiConfigured}
+                  onConnect={connect}
+                  onDisconnect={disconnect}
+                  onExtensionCreated={() => setRefreshSignal((n) => n + 1)}
+                  extension={extension}
+                  onExtensionChange={setExtension}
+                  displayName={displayName}
+                  onDisplayNameChange={setDisplayName}
+                />
+
+                <hr className="divider" />
+
+                <div className="field">
+                  <label>Acil Fallback Telefonu</label>
+                  <input
+                    className="input"
+                    value={translation.targetPhone}
+                    onChange={(e) => translation.setTargetPhone(e.target.value)}
+                    placeholder="Örn: 905XXXXXXXXX"
+                  />
+                </div>
+
+                <div className="field">
+                  <label style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>TTS Konuşma Hızı</span>
+                    <span className="mono">{translation.ttsRate.toFixed(2)}x</span>
+                  </label>
+                  <input
+                    className="rf-range"
+                    style={{ width: '100%' }}
+                    type="range"
+                    min="0.7"
+                    max="1.5"
+                    step="0.05"
+                    value={translation.ttsRate}
+                    onChange={(e) => translation.setTtsRate(Number(e.target.value))}
+                  />
+                </div>
+
+                <label className="check-row">
+                  <span>Otomatik TTS Seslendirme</span>
+                  <input
+                    type="checkbox"
+                    checked={translation.autoSpeak}
+                    onChange={() => translation.setAutoSpeak((v) => !v)}
+                  />
+                </label>
+
+                <label className="check-row">
+                  <span>Hızlı İfadede Yerel TTS</span>
+                  <input
+                    type="checkbox"
+                    checked={translation.speakLocalOnQuick}
+                    onChange={() => translation.setSpeakLocalOnQuick((v) => !v)}
+                  />
+                </label>
+              </section>
+
               <LiveStatusPanel
                 phoneMode={phoneMode}
                 apiConfigured={config.apiConfigured}
@@ -542,10 +621,9 @@ export function App() {
                 onQuickCall={call}
               />
             </div>
-          )}
 
-          {activeView === 'translation' && (
             <TranslationTable
+              mode="table"
               quickPhrases={translation.quickPhrases}
               isTranslating={translation.isTranslating}
               interimText={translation.interimText}
@@ -560,9 +638,11 @@ export function App() {
               onSpeak={translation.speakNow}
               onClearSubtitles={translation.clearSubtitles}
             />
-          )}
-        </main>
-      </div>
+          </div>
+        )}
+      </main>
+
+      <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} commands={commands} />
 
       <DiagnosticsModal
         open={diagnosticsOpen}

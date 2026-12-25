@@ -56,7 +56,7 @@ export function TransmissionTimeline({ subtitles, scenario }: TransmissionTimeli
                   </span>
                 ) : (
                   outgoing.map((item, idx) => {
-                    const cls = item.engine === 'cache' ? 'cache' : 'claude';
+                    const cls = item.engine === 'cache' ? 'cache' : item.engine === 'claude' ? 'claude' : 'cache';
                     const ms = item.translateLatencyMs ?? 1;
                     return (
                       <div key={item.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>

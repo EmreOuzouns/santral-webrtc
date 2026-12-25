@@ -29,6 +29,7 @@ interface LiveStatusPanelProps {
   refreshSignal: number;
   fallbackSignal: number;
   onQuickCall: (extension: string) => void;
+  compactPeersOnly?: boolean;
 }
 
 export function LiveStatusPanel({
@@ -41,6 +42,7 @@ export function LiveStatusPanel({
   refreshSignal,
   fallbackSignal,
   onQuickCall,
+  compactPeersOnly = false,
 }: LiveStatusPanelProps) {
   const [registered, setRegistered] = useState<RegisterStatusItem[]>([]);
   const [talks, setTalks] = useState<TalkStatusItem[]>([]);
@@ -53,9 +55,11 @@ export function LiveStatusPanel({
     setLoading(true);
     setError(null);
     try {
-      const fbRes = await api.getFallbackLog();
-      setFallbackItems(fbRes.items || []);
-      setWebhookConfigured(Boolean(fbRes.webhookConfigured));
+      if (!compactPeersOnly) {
+        const fbRes = await api.getFallbackLog();
+        setFallbackItems(fbRes.items || []);
+        setWebhookConfigured(Boolean(fbRes.webhookConfigured));
+      }
 
       if (phoneMode === 'sip' && apiConfigured) {
         const res = await api.getExtensionsStatus();
@@ -67,7 +71,7 @@ export function LiveStatusPanel({
     } finally {
       setLoading(false);
     }
-  }, [phoneMode, apiConfigured]);
+  }, [phoneMode, apiConfigured, compactPeersOnly]);
 
   useEffect(() => {
     void fetchStatus();
@@ -96,29 +100,38 @@ export function LiveStatusPanel({
     <section className="card">
       <div className="card-head">
         <div className="card-title">
-          <Activity size={16} /> Anlık Sistem Durumu
+          {compactPeersOnly ? <Users size={16} /> : <Activity size={16} />}
+          {compactPeersOnly ? `Çevrimiçi Dahililer (${phoneMode === 'local' ? localPeers.length : registered.length})` : 'Sistem Durumu ve Kayıtlar'}
         </div>
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
-          onClick={() => void fetchStatus()}
-          disabled={loading}
-        >
-          <RefreshCw size={13} /> {loading ? 'Yenileniyor...' : 'Yenile'}
-        </button>
+        {(!compactPeersOnly || phoneMode === 'sip') && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => void fetchStatus()}
+            disabled={loading}
+          >
+            <RefreshCw size={13} /> {loading ? '...' : 'Yenile'}
+          </button>
+        )}
       </div>
 
-      {error && <div className="alert" style={{ marginBottom: 10 }}>{error}</div>}
+      {error && (
+        <div className="alert" style={{ marginBottom: 10 }}>
+          {error}
+        </div>
+      )}
 
-      {/* Yerel P2P WebRTC Çevrimiçi Dahililer */}
+      {/* Çevrimiçi Dahililer */}
       {phoneMode === 'local' ? (
-        <div style={{ marginBottom: 14 }}>
-          <div className="panel-subhead">
-            <Users size={14} /> Yerel WebRTC Çevrimiçi Dahililer ({localPeers.length})
-          </div>
+        <div style={{ marginBottom: compactPeersOnly ? 0 : 14 }}>
+          {!compactPeersOnly && (
+            <div className="panel-subhead">
+              <Users size={14} /> Yerel WebRTC Dahilileri ({localPeers.length})
+            </div>
+          )}
           {localPeers.length === 0 ? (
             <div className="list-item" style={{ color: 'var(--text-muted)' }}>
-              Henüz bağlı dahili yok. Soldan "Odaya Bağlan" diyerek 101 açın, ikinci sekmede 102 açıp arayın.
+              Henüz bağlı dahili yok. Üst şeritten <strong>Bağlan</strong> ile odaya katılın.
             </div>
           ) : (
             <div className="list">
@@ -153,10 +166,12 @@ export function LiveStatusPanel({
         </div>
       ) : (
         <>
-          <div style={{ marginBottom: 14 }}>
-            <div className="panel-subhead">
-              <Users size={14} /> SIP Çevrimiçi Dahililer ({registered.length})
-            </div>
+          <div style={{ marginBottom: compactPeersOnly ? 0 : 14 }}>
+            {!compactPeersOnly && (
+              <div className="panel-subhead">
+                <Users size={14} /> SIP Çevrimiçi Dahililer ({registered.length})
+              </div>
+            )}
             {registered.length === 0 ? (
               <div className="list-item" style={{ color: 'var(--text-muted)' }}>
                 Kayıtlı SIP dahilisi bulunamadı.
@@ -185,117 +200,122 @@ export function LiveStatusPanel({
             )}
           </div>
 
-          <div style={{ marginBottom: 14 }}>
-            <div className="panel-subhead">
-              <Activity size={14} /> Aktif SIP Görüşmeleri ({talks.length})
+          {!compactPeersOnly && (
+            <div style={{ marginBottom: 14 }}>
+              <div className="panel-subhead">
+                <Activity size={14} /> Aktif SIP Görüşmeleri ({talks.length})
+              </div>
+              {talks.length === 0 ? (
+                <div className="list-item" style={{ color: 'var(--text-muted)' }}>
+                  Aktif SIP görüşmesi yok.
+                </div>
+              ) : (
+                <div className="list">
+                  {talks.map((t) => (
+                    <div className="list-item" key={t.uniqueid || `${t.extension}-${t.talknumber}`}>
+                      <div>
+                        <strong>
+                          {t.extension} - {t.talknumber}
+                        </strong>
+                        <div className="meta">
+                          {t.direction || 'CALL'} · {t.uniqueid || ''}
+                        </div>
+                      </div>
+                      {t.uniqueid && (
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          onClick={() => void handleApiHangup(t.uniqueid)}
+                        >
+                          <PhoneOff size={13} /> Kapat
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
-            {talks.length === 0 ? (
+          )}
+        </>
+      )}
+
+      {!compactPeersOnly && (
+        <>
+          <hr className="divider" />
+          <div style={{ marginBottom: 14 }}>
+            <div className="panel-subhead" style={{ justifyContent: 'space-between' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <AlertTriangle size={14} /> Acil Fallback Kuyruğu ({fallbackItems.length})
+              </span>
+              <span className={`badge ${webhookConfigured ? 'ok' : ''}`}>
+                {webhookConfigured ? 'Webhook Aktif' : 'Yerel Kuyruk'}
+              </span>
+            </div>
+
+            {fallbackItems.length === 0 ? (
               <div className="list-item" style={{ color: 'var(--text-muted)' }}>
-                Aktif SIP görüşmesi yok.
+                Afet çöküşü veya SNR &lt; 0 dB durumunda mesajlar burada listelenir.
               </div>
             ) : (
               <div className="list">
-                {talks.map((t) => (
-                  <div className="list-item" key={t.uniqueid || `${t.extension}-${t.talknumber}`}>
-                    <div>
-                      <strong>
-                        {t.extension} - {t.talknumber}
-                      </strong>
+                {fallbackItems.slice(0, 6).map((item) => (
+                  <div className="list-item" key={item.id}>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 600, fontSize: '0.78rem' }}>{item.text}</div>
                       <div className="meta">
-                        {t.direction || 'CALL'} · {t.uniqueid || ''}
+                        {item.time} · Hedef: {item.targetPhone} · SNR: {item.snrDb} dB
                       </div>
                     </div>
-                    {t.uniqueid && (
-                      <button
-                        type="button"
-                        className="btn btn-danger btn-sm"
-                        onClick={() => void handleApiHangup(t.uniqueid)}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <span
+                        className={`badge ${
+                          item.deliveryStatus === 'delivered'
+                            ? 'ok'
+                            : item.deliveryStatus === 'failed'
+                              ? 'err'
+                              : 'warn'
+                        }`}
                       >
-                        <PhoneOff size={13} /> Kapat
-                      </button>
-                    )}
+                        {item.deliveryStatus === 'delivered'
+                          ? 'TESLİM'
+                          : item.deliveryStatus === 'failed'
+                            ? 'HATA'
+                            : 'KUYRUK'}
+                      </span>
+                      {item.deliveryStatus !== 'delivered' && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => void handleRetryFallback(item.id)}
+                          title="Webhook tekrar dene"
+                        >
+                          <RotateCcw size={12} />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
             )}
           </div>
+
+          <hr className="divider" />
+          <div className="panel-subhead">
+            <Terminal size={14} /> Sinyal Kayıtları
+          </div>
+          <div className="logs">
+            {logs.length === 0 ? (
+              <div className="log-row">Henüz olay yok. Bağlantı kurduğunuzda kayıtlar görünür.</div>
+            ) : (
+              logs.map((entry) => (
+                <div key={entry.id} className={`log-row ${entry.level}`}>
+                  [{entry.time}] {entry.message}
+                </div>
+              ))
+            )}
+          </div>
         </>
       )}
-
-      {/* Gerçek Fallback Kuyruğu */}
-      <hr className="divider" />
-      <div style={{ marginBottom: 14 }}>
-        <div className="panel-subhead" style={{ justifyContent: 'space-between' }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <AlertTriangle size={14} /> Acil Fallback Kuyruğu ({fallbackItems.length})
-          </span>
-          <span className={`badge ${webhookConfigured ? 'ok' : ''}`}>
-            {webhookConfigured ? 'Webhook Aktif' : 'Yerel Kuyruk'}
-          </span>
-        </div>
-
-        {fallbackItems.length === 0 ? (
-          <div className="list-item" style={{ color: 'var(--text-muted)' }}>
-            Henüz fallback kaydı yok. Afet çöküşü veya SNR &lt; 0 dB durumunda mesajlar burada toplanır.
-          </div>
-        ) : (
-          <div className="list">
-            {fallbackItems.slice(0, 5).map((item) => (
-              <div className="list-item" key={item.id}>
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontWeight: 600, fontSize: '0.78rem' }}>{item.text}</div>
-                  <div className="meta">
-                    {item.time} · Hedef: {item.targetPhone} · SNR: {item.snrDb} dB
-                  </div>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                  <span
-                    className={`badge ${
-                      item.deliveryStatus === 'delivered'
-                        ? 'ok'
-                        : item.deliveryStatus === 'failed'
-                          ? 'err'
-                          : 'warn'
-                    }`}
-                  >
-                    {item.deliveryStatus === 'delivered'
-                      ? 'TESLİM'
-                      : item.deliveryStatus === 'failed'
-                        ? 'HATA'
-                        : 'KUYRUK'}
-                  </span>
-                  {item.deliveryStatus !== 'delivered' && (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      onClick={() => void handleRetryFallback(item.id)}
-                      title="Webhook tekrar dene"
-                    >
-                      <RotateCcw size={12} />
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <hr className="divider" />
-      <div className="panel-subhead">
-        <Terminal size={14} /> Sinyal Kayıtları
-      </div>
-      <div className="logs">
-        {logs.length === 0 ? (
-          <div className="log-row">Henüz olay yok. Bağlantı kurduğunuzda kayıtlar burada görünür.</div>
-        ) : (
-          logs.map((entry) => (
-            <div key={entry.id} className={`log-row ${entry.level}`}>
-              [{entry.time}] {entry.message}
-            </div>
-          ))
-        )}
-      </div>
     </section>
   );
 }

@@ -176,23 +176,23 @@ export function DiagnosticsModal({
             role="img"
             aria-label="Ham PCM ses, Opus ses ve anlamsal metin boyutu karşılaştırması"
           >
-            <text x="0" y="15" fontSize="12" fill="#4c6261" fontWeight="600">
+            <text x="0" y="15" fontSize="12" fill="var(--text-secondary)" fontWeight="600">
               Ham 16 kHz PCM Ses ({(rawPcmBytes / 1024).toFixed(1)} KB)
             </text>
-            <rect x="0" y="23" width="640" height="13" rx="6" fill="#d7e1de" />
-            <rect x="0" y="23" width="640" height="13" rx="6" fill="#c2410c" opacity="0.82" />
+            <rect x="0" y="23" width="640" height="13" rx="6" fill="var(--border-strong)" />
+            <rect x="0" y="23" width="640" height="13" rx="6" fill="var(--coral)" opacity="0.88" />
 
-            <text x="0" y="57" fontSize="12" fill="#4c6261" fontWeight="600">
+            <text x="0" y="57" fontSize="12" fill="var(--text-secondary)" fontWeight="600">
               Sıkıştırılmış 24 kbps Opus Ses ({(opusBytes / 1024).toFixed(1)} KB)
             </text>
-            <rect x="0" y="65" width="640" height="13" rx="6" fill="#d7e1de" />
-            <rect x="0" y="65" width={opusBarW} height="13" rx="6" fill="#d97706" />
+            <rect x="0" y="65" width="640" height="13" rx="6" fill="var(--border-strong)" />
+            <rect x="0" y="65" width={opusBarW} height="13" rx="6" fill="var(--amber)" />
 
-            <text x="0" y="99" fontSize="12" fill="#4c6261" fontWeight="600">
+            <text x="0" y="99" fontSize="12" fill="var(--text-secondary)" fontWeight="600">
               Gönderilen Anlamsal Metin ({payloadBytes} bayt)
             </text>
-            <rect x="0" y="107" width="640" height="13" rx="6" fill="#d7e1de" />
-            <rect x="0" y="107" width={textBarW} height="13" rx="6" fill="#0f766e" />
+            <rect x="0" y="107" width="640" height="13" rx="6" fill="var(--border-strong)" />
+            <rect x="0" y="107" width={textBarW} height="13" rx="6" fill="var(--signal)" />
           </svg>
         </div>
 

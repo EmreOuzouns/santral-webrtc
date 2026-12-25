@@ -104,7 +104,7 @@ export function KpiStrip({
             <svg width="120" height="30" viewBox="0 0 120 30" className="kpi-sparkline" aria-hidden="true">
               <polyline
                 fill="none"
-                stroke="#0f766e"
+                stroke="var(--signal)"
                 strokeWidth="2"
                 strokeLinecap="round"
                 strokeLinejoin="round"

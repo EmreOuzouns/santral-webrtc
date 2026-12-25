@@ -13,14 +13,18 @@ interface RegisterPanelProps {
   onConnect: (extension: string, password: string, displayName?: string) => void;
   onDisconnect: () => void;
   onExtensionCreated?: () => void;
+  extension: string;
+  onExtensionChange: (ext: string) => void;
+  displayName: string;
+  onDisplayNameChange: (name: string) => void;
 }
 
-const STATE_LABELS: Record<RegistrationState, { text: string; color: string }> = {
-  disconnected: { text: 'Çevrimdışı', color: '#a6c4c2' },
-  connecting: { text: 'Bağlanıyor...', color: '#fcd34d' },
-  connected: { text: 'WS Bağlı', color: '#fcd34d' },
-  registered: { text: 'Kayıtlı', color: '#6ee7b7' },
-  registration_failed: { text: 'Bağlantı Hatası', color: '#fca5a5' },
+const STATE_LABELS: Record<RegistrationState, { text: string; cls: string }> = {
+  disconnected: { text: 'Çevrimdışı', cls: '' },
+  connecting: { text: 'Bağlanıyor...', cls: 'warn' },
+  connected: { text: 'WS Bağlı', cls: 'warn' },
+  registered: { text: 'Kayıtlı', cls: 'ok' },
+  registration_failed: { text: 'Bağlantı Hatası', cls: 'err' },
 };
 
 export function RegisterPanel({
@@ -32,11 +36,12 @@ export function RegisterPanel({
   onConnect,
   onDisconnect,
   onExtensionCreated,
+  extension,
+  onExtensionChange,
+  displayName,
+  onDisplayNameChange,
 }: RegisterPanelProps) {
-  const [extension, setExtension] = useState('101');
   const [password, setPassword] = useState('');
-  const [displayName, setDisplayName] = useState('Kullanici 101');
-
   const [showCreate, setShowCreate] = useState(false);
   const [newExt, setNewExt] = useState('');
   const [newPass, setNewPass] = useState('');
@@ -72,9 +77,9 @@ export function RegisterPanel({
         webrtc: 'yes',
       });
       setCreateMsg(`Dahili ${newExt.trim()} oluşturuldu.`);
-      setExtension(newExt.trim());
+      onExtensionChange(newExt.trim());
       setPassword(newPass.trim());
-      setDisplayName(newName.trim());
+      onDisplayNameChange(newName.trim());
       setNewExt('');
       setNewPass('');
       setNewName('');
@@ -88,36 +93,38 @@ export function RegisterPanel({
   };
 
   return (
-    <div className="sidebar-block">
-      <div className="segmented">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div className="segmented-light">
         <button
           type="button"
-          className={`segmented-btn ${phoneMode === 'local' ? 'active' : ''}`}
+          className={`segmented-light-btn ${phoneMode === 'local' ? 'active' : ''}`}
           onClick={() => onPhoneModeChange('local')}
         >
           Yerel WebRTC
         </button>
         <button
           type="button"
-          className={`segmented-btn ${phoneMode === 'sip' ? 'active' : ''}`}
+          className={`segmented-light-btn ${phoneMode === 'sip' ? 'active' : ''}`}
           onClick={() => onPhoneModeChange('sip')}
         >
           Harici SIP
         </button>
       </div>
 
-      <div className="sidebar-status-row">
-        <span>{phoneMode === 'local' ? 'Yerel P2P (Şifresiz)' : `SIP (${sipDomain})`}</span>
-        <strong style={{ color: statusMeta.color }}>{statusMeta.text}</strong>
+      <div className="status-inline-row">
+        <span style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>
+          {phoneMode === 'local' ? 'Yerel P2P (Şifresiz)' : `SIP (${sipDomain})`}
+        </span>
+        <span className={`badge ${statusMeta.cls}`}>{statusMeta.text}</span>
       </div>
 
-      <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div className="sidebar-field">
+      <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div className="field" style={{ marginBottom: 0 }}>
           <label>Dahili Numara</label>
           <input
-            className="sidebar-input"
+            className="input"
             value={extension}
-            onChange={(e) => setExtension(e.target.value)}
+            onChange={(e) => onExtensionChange(e.target.value)}
             placeholder="101"
             disabled={isConnected}
             required
@@ -125,10 +132,10 @@ export function RegisterPanel({
         </div>
 
         {phoneMode === 'sip' && (
-          <div className="sidebar-field">
+          <div className="field" style={{ marginBottom: 0 }}>
             <label>SIP Şifresi</label>
             <input
-              className="sidebar-input"
+              className="input"
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -139,29 +146,24 @@ export function RegisterPanel({
           </div>
         )}
 
-        <div className="sidebar-field">
+        <div className="field" style={{ marginBottom: 0 }}>
           <label>Görünen Ad</label>
           <input
-            className="sidebar-input"
+            className="input"
             value={displayName}
-            onChange={(e) => setDisplayName(e.target.value)}
+            onChange={(e) => onDisplayNameChange(e.target.value)}
             placeholder="Kullanici 101"
             disabled={isConnected}
           />
         </div>
 
-        <div className="sidebar-row">
+        <div className="inline-form">
           {!isConnected ? (
-            <button type="submit" className="sidebar-btn-ghost" style={{ flex: 1 }}>
+            <button type="submit" className="btn btn-primary" style={{ flex: 1 }}>
               <LogIn size={14} /> {phoneMode === 'local' ? 'Odaya Bağlan' : 'SIP Bağlan'}
             </button>
           ) : (
-            <button
-              type="button"
-              className="sidebar-btn-ghost"
-              style={{ flex: 1, background: 'rgba(194, 65, 12, 0.45)', borderColor: '#fb923c' }}
-              onClick={onDisconnect}
-            >
+            <button type="button" className="btn btn-danger" style={{ flex: 1 }} onClick={onDisconnect}>
               <LogOut size={14} /> Bağlantıyı Kes
             </button>
           )}
@@ -169,7 +171,7 @@ export function RegisterPanel({
           {phoneMode === 'sip' && apiConfigured && (
             <button
               type="button"
-              className="sidebar-btn-ghost"
+              className="btn btn-ghost"
               onClick={() => setShowCreate((v) => !v)}
               title="Yeni WebRTC Dahilisi Oluştur"
             >
@@ -179,11 +181,7 @@ export function RegisterPanel({
         </div>
       </form>
 
-      {createMsg && (
-        <div style={{ fontSize: '0.74rem', color: '#99f6e4', padding: '4px 2px' }}>
-          {createMsg}
-        </div>
-      )}
+      {createMsg && <div className="alert info">{createMsg}</div>}
 
       {phoneMode === 'sip' && showCreate && (
         <form
@@ -191,36 +189,37 @@ export function RegisterPanel({
           style={{
             display: 'flex',
             flexDirection: 'column',
-            gap: 7,
-            padding: 9,
-            borderRadius: 8,
-            background: 'rgba(0, 0, 0, 0.22)',
+            gap: 8,
+            padding: 12,
+            borderRadius: 10,
+            background: 'var(--card-subtle)',
+            border: '1px solid var(--border)',
           }}
         >
-          <div className="sidebar-field">
+          <div className="field" style={{ marginBottom: 0 }}>
             <label>Yeni Dahili</label>
             <input
-              className="sidebar-input"
+              className="input"
               value={newExt}
               onChange={(e) => setNewExt(e.target.value)}
               placeholder="105"
               required
             />
           </div>
-          <div className="sidebar-field">
+          <div className="field" style={{ marginBottom: 0 }}>
             <label>Ad Soyad</label>
             <input
-              className="sidebar-input"
+              className="input"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               placeholder="Yeni Kullanici"
               required
             />
           </div>
-          <div className="sidebar-field">
+          <div className="field" style={{ marginBottom: 0 }}>
             <label>Şifre</label>
             <input
-              className="sidebar-input"
+              className="input"
               type="password"
               value={newPass}
               onChange={(e) => setNewPass(e.target.value)}
@@ -228,7 +227,7 @@ export function RegisterPanel({
               required
             />
           </div>
-          <button type="submit" className="sidebar-btn-ghost" disabled={creating}>
+          <button type="submit" className="btn btn-primary" disabled={creating}>
             {creating ? 'Oluşturuluyor...' : 'Dahili Oluştur'}
           </button>
         </form>

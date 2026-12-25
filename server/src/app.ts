@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { env } from './config/env.js';
@@ -9,6 +12,10 @@ import { translationRoutes } from './routes/translationRoutes.js';
 import { webhookRoutes } from './routes/webhookRoutes.js';
 import { ClaudeApiError } from './services/claudeService.js';
 import { NcvavApiError } from './services/ncvavClient.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const clientDistDir = path.resolve(__dirname, '../../client/dist');
 
 export function createApp() {
   const app = express();
@@ -27,6 +34,18 @@ export function createApp() {
   app.use('/api', translationRoutes);
   app.use('/api', phraseRoutes);
   app.use('/api', webhookRoutes);
+
+  // Tek porttan hızlı ve proxy kayıpsız erişim için derlenmiş arayüzü sun
+  if (fs.existsSync(clientDistDir)) {
+    app.use(express.static(clientDistDir));
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api') || req.path.startsWith('/ws')) {
+        next();
+        return;
+      }
+      res.sendFile(path.join(clientDistDir, 'index.html'));
+    });
+  }
 
   // Merkezi hata yakalayıcı
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {

@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Mic, MicOff, Pause, Phone, PhoneOff, Play } from 'lucide-react';
 import type { SipPhoneSnapshot } from '../core/SipPhoneEngine';
 import type { PhoneMode } from '../hooks/useSipPhone';
+import { AudioWaveform } from './AudioWaveform';
 
 interface SoftphoneProps {
   phoneMode: PhoneMode;
@@ -91,11 +92,12 @@ export function Softphone({
         <div className="party">{isBusy ? snapshot.remoteParty : target || '-'}</div>
         <div className="timer">{isInCall ? formatDuration(callDurationSec) : '00:00'}</div>
 
-        {isInCall && (
-          <div className="audio-meter" aria-label="Canlı mikrofon seviyesi">
-            <div className="audio-meter-fill" style={{ width: `${Math.max(4, audioLevel)}%` }} />
-          </div>
-        )}
+        <AudioWaveform
+          level={audioLevel}
+          active={isInCall}
+          label={isInCall ? 'Canlı WebRTC Ses Hattı' : undefined}
+          compact={!isInCall}
+        />
       </div>
 
       <form onSubmit={handleSubmit}>
