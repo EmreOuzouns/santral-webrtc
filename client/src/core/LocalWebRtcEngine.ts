@@ -53,16 +53,17 @@ export class LocalWebRtcEngine {
   private subtitleListeners = new Set<SubtitleListener>();
 
   private onlinePeers: LocalPeerInfo[] = [];
+  private currentDisplayName = '';
 
   private state: SipPhoneSnapshot = {
     registrationState: 'disconnected',
     callState: 'idle',
     callDirection: null,
     extension: '',
-    displayName: '',
     remoteParty: '',
     isMuted: false,
     isOnHold: false,
+    callStartedAt: null,
     lastError: null,
     logs: [],
   };
@@ -105,10 +106,10 @@ export class LocalWebRtcEngine {
 
     const cleanExt = extension.trim();
     const cleanName = displayName.trim() || `Dahili ${cleanExt}`;
+    this.currentDisplayName = cleanName;
     this.updateState({
       registrationState: 'connecting',
       extension: cleanExt,
-      displayName: cleanName,
       lastError: null,
     });
     this.pushLog('info', `Yerel WebRTC sunucusuna bağlanılıyor: ${signalingWsUrl}`);
@@ -122,7 +123,7 @@ export class LocalWebRtcEngine {
         this.sendSignal({
           type: 'register',
           extension: cleanExt,
-          displayName: cleanName,
+          displayName: this.currentDisplayName,
         });
       };
 
@@ -230,10 +231,11 @@ export class LocalWebRtcEngine {
 
       this.updateState({
         callState: 'in_call',
+        callStartedAt: Date.now(),
         remoteParty: from,
         lastError: null,
       });
-      this.pushLog('success', `Dahili ${from} ile sesli WebRTC bağlantısı kuruldu.`);
+      this.pushLog('info', `Dahili ${from} ile sesli WebRTC bağlantısı kuruldu.`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Çağrı cevaplanamadı.';
       this.updateState({ lastError: msg });
@@ -321,7 +323,7 @@ export class LocalWebRtcEngine {
     const type = String(msg.type || '');
     if (type === 'registered') {
       this.updateState({ registrationState: 'registered', lastError: null });
-      this.pushLog('success', `Yerel WebRTC kaydı tamamlandı: Dahili ${this.state.extension}`);
+      this.pushLog('info', `Yerel WebRTC kaydı tamamlandı: Dahili ${this.state.extension}`);
       if (Array.isArray(msg.peers)) {
         this.onlinePeers = msg.peers as LocalPeerInfo[];
         this.emitPeers();
@@ -367,8 +369,8 @@ export class LocalWebRtcEngine {
         new RTCSessionDescription(msg.sdp as RTCSessionDescriptionInit),
       );
       await this.flushPendingCandidates(this.pc);
-      this.updateState({ callState: 'in_call' });
-      this.pushLog('success', `Dahili ${String(msg.from || '')} çağrıyı cevapladı.`);
+      this.updateState({ callState: 'in_call', callStartedAt: Date.now() });
+      this.pushLog('info', `Dahili ${String(msg.from || '')} çağrıyı cevapladı.`);
       return;
     }
 
@@ -472,7 +474,7 @@ export class LocalWebRtcEngine {
 
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'connected') {
-        this.updateState({ callState: 'in_call' });
+        this.updateState({ callState: 'in_call', callStartedAt: Date.now() });
       } else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
         this.pushLog('info', `WebRTC bağlantı durumu: ${pc.connectionState}`);
       }
@@ -493,7 +495,7 @@ export class LocalWebRtcEngine {
   private attachDataChannel(dc: RTCDataChannel, peerExt: string): void {
     this.dataChannel = dc;
     dc.onopen = () => {
-      this.pushLog('success', `P2P çeviri veri kanalı açıldı (Dahili ${peerExt}).`);
+      this.pushLog('info', `P2P çeviri veri kanalı açıldı (Dahili ${peerExt}).`);
     };
     dc.onmessage = (ev) => {
       try {
@@ -569,6 +571,7 @@ export class LocalWebRtcEngine {
       remoteParty: '',
       isMuted: false,
       isOnHold: false,
+      callStartedAt: null,
     });
   }
 
