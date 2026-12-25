@@ -1,9 +1,12 @@
 import { useState, type FormEvent } from 'react';
 import { Mic, MicOff, Pause, Phone, PhoneOff, Play } from 'lucide-react';
 import type { SipPhoneSnapshot } from '../core/SipPhoneEngine';
+import type { PhoneMode } from '../hooks/useSipPhone';
 
 interface SoftphoneProps {
+  phoneMode: PhoneMode;
   snapshot: SipPhoneSnapshot;
+  audioLevel: number;
   callDurationSec: number;
   onCall: (target: string) => void;
   onHangup: () => void;
@@ -21,7 +24,9 @@ function formatDuration(totalSec: number): string {
 }
 
 export function Softphone({
+  phoneMode,
   snapshot,
+  audioLevel,
   callDurationSec,
   onCall,
   onHangup,
@@ -58,10 +63,12 @@ export function Softphone({
         : snapshot.callState === 'in_call'
           ? snapshot.isOnHold
             ? 'Beklemede'
-            : 'Görüşmede'
+            : 'Görüşmede (Ses + DataChannel)'
           : isRegistered
             ? 'Aramaya Hazır'
-            : 'Önce SIP Bağlantısı Kurun';
+            : phoneMode === 'local'
+              ? 'Soldan Dahili ile Odaya Bağlanın'
+              : 'Önce SIP Bağlantısı Kurun';
 
   return (
     <section className="card">
@@ -69,15 +76,26 @@ export function Softphone({
         <div className="card-title">
           <Phone size={16} /> Softphone
         </div>
-        {snapshot.extension && <span className="badge">Dahili: {snapshot.extension}</span>}
+        <div style={{ display: 'flex', gap: 6 }}>
+          <span className={`badge ${phoneMode === 'local' ? 'ok' : ''}`}>
+            {phoneMode === 'local' ? 'P2P WebRTC' : 'Harici SIP'}
+          </span>
+          {snapshot.extension && <span className="badge">Dahili: {snapshot.extension}</span>}
+        </div>
       </div>
 
-      {snapshot.lastError && <div className="alert">{snapshot.lastError}</div>}
+      {snapshot.lastError && <div className="alert" style={{ marginBottom: 10 }}>{snapshot.lastError}</div>}
 
       <div className="call-display">
         <div className="status">{statusText}</div>
         <div className="party">{isBusy ? snapshot.remoteParty : target || '-'}</div>
         <div className="timer">{isInCall ? formatDuration(callDurationSec) : '00:00'}</div>
+
+        {isInCall && (
+          <div className="audio-meter" aria-label="Canlı mikrofon seviyesi">
+            <div className="audio-meter-fill" style={{ width: `${Math.max(4, audioLevel)}%` }} />
+          </div>
+        )}
       </div>
 
       <form onSubmit={handleSubmit}>
@@ -87,7 +105,7 @@ export function Softphone({
             className="input"
             value={target}
             onChange={(e) => setTarget(e.target.value)}
-            placeholder="Örn: 102 veya 05XXXXXXXXX"
+            placeholder="Örn: 102"
             disabled={isBusy}
           />
         </div>

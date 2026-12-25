@@ -21,7 +21,7 @@ interface TranslationTableProps {
 
 type SortKey = 'time' | 'direction' | 'engine' | 'latency';
 type PhraseCategoryFilter = 'all' | 'emergency' | 'call' | 'custom';
-type EngineFilter = 'all' | 'cache' | 'claude';
+type EngineFilter = 'all' | 'cache' | 'claude' | 'mymemory' | 'p2p';
 
 function escapeCsv(val: string): string {
   const safe = val.replace(/"/g, '""');
@@ -219,7 +219,7 @@ export function TranslationTable({
                 className="input"
                 value={manualText}
                 onChange={(e) => setManualText(e.target.value)}
-                placeholder="Mikrofonsuz test: cümle yazıp Claude + 6G hattına gönder..."
+                placeholder="Serbest cümle yazıp çevir (anahtarsız çalışır) + 6G hattına gönder..."
                 disabled={isTranslating}
               />
               <button
@@ -303,7 +303,9 @@ export function TranslationTable({
             >
               <option value="all">Motor: Tümü</option>
               <option value="cache">Önbellek</option>
+              <option value="mymemory">MyMemory (Ücretsiz)</option>
               <option value="claude">Claude</option>
+              <option value="p2p">WebRTC P2P</option>
             </select>
 
             {rows.length > 0 && (
@@ -387,7 +389,13 @@ export function TranslationTable({
                           ? 'Önbellek'
                           : item.engine === 'claude'
                             ? 'Claude'
-                            : item.source}
+                            : item.engine === 'mymemory'
+                              ? 'MyMemory'
+                              : item.engine === 'p2p'
+                                ? 'WebRTC P2P'
+                                : item.engine === 'offline'
+                                  ? 'Çevrimdışı'
+                                  : item.source}
                       </td>
                       <td style={{ color: 'var(--text-secondary)', maxWidth: 200 }}>
                         {item.originalText || '-'}

@@ -1,8 +1,17 @@
 export type SixGWsState = 'disconnected' | 'connecting' | 'connected' | 'error';
 
 export interface SixGTelemetry {
+  band?: string;
+  bandLabel?: string;
+  frequencyGhz?: number | null;
+  bandwidthMhz?: number | null;
+  distanceM?: number | null;
+  environment?: string | null;
   layer: string;
+  fsplDb?: number | null;
+  totalPathLossDb?: number | null;
   snrDb: number | null;
+  capacityMbps?: number | null;
   latencyMs: number | null;
   packetLossPct: number | null;
   semComSavingPct: number | null;
@@ -60,7 +69,6 @@ export function parseSixGPayload(raw: string): ParsedSixGPayload {
     return { message: null, telemetry: null };
   }
 
-  // Servis veriyi { type, data } veya düz obje olarak gönderebilir
   const inner =
     parsed.data && typeof parsed.data === 'object'
       ? (parsed.data as Record<string, unknown>)
@@ -77,10 +85,9 @@ export function parseSixGPayload(raw: string): ParsedSixGPayload {
       source: source || 'voice_translation',
       text,
       layer: pickString(inner, ['layer', 'active_layer', 'channel_layer']) || undefined,
-      latencyMs: pickNumber(inner, ['latency_ms', 'latency', 'delay_ms']) ?? undefined,
+      latencyMs: pickNumber(inner, ['latency_ms', 'latencyMs', 'latency', 'delay_ms']) ?? undefined,
       semComSavingPct:
-        pickNumber(inner, ['semcom_saving_pct', 'data_saving_pct', 'saving_percent']) ??
-        undefined,
+        pickNumber(inner, ['semcom_saving_pct', 'semComSavingPct', 'data_saving_pct']) ?? undefined,
       receivedAt: new Date().toLocaleTimeString('tr-TR'),
     };
   }
@@ -91,8 +98,17 @@ export function parseSixGPayload(raw: string): ParsedSixGPayload {
   const latencyMs = pickNumber(inner, ['latency_ms', 'latencyMs', 'latency', 'delay_ms']);
   if (layer || snrDb !== null || latencyMs !== null) {
     telemetry = {
+      band: pickString(inner, ['band']) || undefined,
+      bandLabel: pickString(inner, ['band_label', 'bandLabel']) || undefined,
+      frequencyGhz: pickNumber(inner, ['frequency_ghz', 'frequencyGhz']),
+      bandwidthMhz: pickNumber(inner, ['bandwidth_mhz', 'bandwidthMhz']),
+      distanceM: pickNumber(inner, ['distance_m', 'distanceM']),
+      environment: pickString(inner, ['environment']),
       layer: layer || '6G',
+      fsplDb: pickNumber(inner, ['fspl_db', 'fsplDb']),
+      totalPathLossDb: pickNumber(inner, ['total_path_loss_db', 'totalPathLossDb']),
       snrDb,
+      capacityMbps: pickNumber(inner, ['capacity_mbps', 'capacityMbps']),
       latencyMs,
       packetLossPct: pickNumber(inner, ['packet_loss', 'packet_loss_pct', 'packetLossPct', 'loss']),
       semComSavingPct: pickNumber(inner, [
@@ -113,7 +129,6 @@ export function parseSixGPayload(raw: string): ParsedSixGPayload {
 /**
  * 6G WebSocket akış istemcisi.
  * Varsayılan adres: ws://localhost:3001/ws/6g/stream
- * Telemetriyi ve iletilen mesajları (voice_translation / lip_reading) işler.
  */
 export class SixGStreamClient {
   private ws: WebSocket | null = null;

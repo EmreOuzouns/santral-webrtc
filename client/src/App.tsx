@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   BarChart3,
@@ -13,7 +13,8 @@ import {
   Radio,
   RefreshCw,
 } from 'lucide-react';
-import { api } from './core/api';
+import { api, type ChannelConfig } from './core/api';
+import type { PeerSubtitlePayload } from './core/LocalWebRtcEngine';
 import { DiagnosticsModal } from './components/DiagnosticsModal';
 import { IncomingCallModal } from './components/IncomingCallModal';
 import { KpiStrip } from './components/KpiStrip';
@@ -37,8 +38,17 @@ const LANGUAGES = [
 ];
 
 export function App() {
+  const pushPeerRef = useRef<((p: PeerSubtitlePayload) => void) | null>(null);
+  const handlePeerSubtitle = useCallback((p: PeerSubtitlePayload) => {
+    pushPeerRef.current?.(p);
+  }, []);
+
   const {
+    phoneMode,
+    setPhoneMode,
     snapshot,
+    localPeers,
+    audioLevel,
     config,
     configError,
     callDurationSec,
@@ -51,21 +61,35 @@ export function App() {
     toggleMute,
     toggleHold,
     sendDtmf,
-  } = useSipPhone();
+    sendSubtitleToPeer,
+  } = useSipPhone(handlePeerSubtitle);
 
   const translation = useVoiceTranslation(
     config.sixGWsUrl,
     config.claudeConfigured,
     Boolean(config.serverSttAvailable),
     Boolean(config.serverTtsAvailable),
+    sendSubtitleToPeer,
   );
+  pushPeerRef.current = translation.pushPeerSubtitle;
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [activeView, setActiveView] = useState<WorkspaceView>('overview');
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [refreshSignal, setRefreshSignal] = useState(0);
 
-  // Sol panel katlanabilir kategori durumları
+  const [channelCfg, setChannelCfg] = useState<ChannelConfig>({
+    band: 'thz',
+    distanceM: 120,
+    environment: 'los',
+  });
+
+  useEffect(() => {
+    if (config.channelConfig) {
+      setChannelCfg(config.channelConfig);
+    }
+  }, [config.channelConfig]);
+
   const [openGroups, setOpenGroups] = useState({
     network: true,
     sip: true,
@@ -85,9 +109,12 @@ export function App() {
     translation.setTargetLang(prev);
   };
 
-  const switchScenario = (scenario: 'normal' | 'outage') => {
-    if (sixGMode !== 'local') return;
-    void api.setSixGScenario(scenario);
+  const applyChannelUpdate = (partial: Partial<ChannelConfig>) => {
+    const next = { ...channelCfg, ...partial };
+    setChannelCfg(next);
+    if (sixGMode === 'local') {
+      void api.updateSixGChannel(partial);
+    }
   };
 
   return (
@@ -113,7 +140,8 @@ export function App() {
             <div>
               <div className="topbar-title">Santral WebRTC</div>
               <div className="topbar-sub">
-                {config.sipDomain} · {sixGMode === 'local' ? 'Yerel Simülatör' : 'Uzak 6G'}
+                {phoneMode === 'local' ? 'Yerel P2P WebRTC' : config.sipDomain} ·{' '}
+                {translation.telemetry?.bandLabel || '6G Fiziksel Kanal'}
               </div>
             </div>
           </div>
@@ -146,11 +174,17 @@ export function App() {
 
         {/* Sağ Durum ve Hızlı İşlemler */}
         <div className="topbar-status">
-          <span className={`topbar-dot-pill ${snapshot.registrationState === 'registered' ? 'ok' : ''}`}>
-            <span className="status-dot" /> SIP: {snapshot.registrationState === 'registered' ? snapshot.extension : 'Kapalı'}
+          <span
+            className={`topbar-dot-pill ${snapshot.registrationState === 'registered' ? 'ok' : ''}`}
+          >
+            <span className="status-dot" /> {phoneMode === 'local' ? 'P2P' : 'SIP'}:{' '}
+            {snapshot.registrationState === 'registered' ? snapshot.extension : 'Kapalı'}
           </span>
-          <span className={`topbar-dot-pill ${translation.sixGWsState === 'connected' ? 'ok' : 'warn'}`}>
-            <span className="status-dot" /> WS: {translation.sixGWsState === 'connected' ? 'Bağlı' : 'Bekliyor'}
+          <span
+            className={`topbar-dot-pill ${translation.sixGWsState === 'connected' ? 'ok' : 'warn'}`}
+          >
+            <span className="status-dot" /> 6G WS:{' '}
+            {translation.sixGWsState === 'connected' ? 'Bağlı' : 'Bekliyor'}
           </span>
           <button
             type="button"
@@ -165,7 +199,7 @@ export function App() {
       <div className="app-body">
         {/* Kategorileşmiş Sol Kontrol Paneli */}
         <aside className={`sidebar ${sidebarOpen ? '' : 'collapsed'}`}>
-          {/* 1. Ağ ve 6G Modu */}
+          {/* 1. Fiziksel 6G Kanalı */}
           <div className="sidebar-group">
             <button
               type="button"
@@ -174,32 +208,66 @@ export function App() {
             >
               <span className="sidebar-group-title">
                 {openGroups.network ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                1. Ağ ve 6G Modu
+                1. Fiziksel 6G Kanalı
               </span>
               <span className={`sidebar-mini-tag ${isOutage ? 'danger' : 'ok'}`}>
-                {isOutage ? 'ÇÖKÜŞ' : '6G'}
+                {isOutage ? 'FALLBACK' : channelCfg.band.toUpperCase()}
               </span>
             </button>
 
             {openGroups.network && (
               <div className="sidebar-group-body">
-                <div className="segmented">
-                  <button
-                    type="button"
-                    className={`segmented-btn ${!isOutage ? 'active' : ''}`}
-                    onClick={() => switchScenario('normal')}
+                <div className="sidebar-field">
+                  <label>Frekans Bandı</label>
+                  <select
+                    className="sidebar-select"
+                    value={channelCfg.band}
                     disabled={sixGMode !== 'local'}
+                    onChange={(e) =>
+                      applyChannelUpdate({ band: e.target.value as ChannelConfig['band'] })
+                    }
                   >
-                    Normal 6G
-                  </button>
-                  <button
-                    type="button"
-                    className={`segmented-btn ${isOutage ? 'danger-active' : ''}`}
-                    onClick={() => switchScenario('outage')}
+                    <option value="thz">6G THz (140 GHz / 2 GHz BW)</option>
+                    <option value="mmwave">mmWave (28 GHz / 400 MHz)</option>
+                    <option value="sub6">Sub-6GHz (3.5 GHz / 100 MHz)</option>
+                    <option value="ntn">LEO Uydu NTN (20 GHz / 550 km)</option>
+                  </select>
+                </div>
+
+                <div className="sidebar-field">
+                  <label>
+                    <span>Mesafe {channelCfg.band === 'ntn' ? '(Yer Ofseti)' : ''}</span>
+                    <span className="mono">{channelCfg.distanceM} m</span>
+                  </label>
+                  <input
+                    className="sidebar-range"
+                    type="range"
+                    min="10"
+                    max="1000"
+                    step="10"
                     disabled={sixGMode !== 'local'}
+                    value={channelCfg.distanceM}
+                    onChange={(e) => applyChannelUpdate({ distanceM: Number(e.target.value) })}
+                  />
+                </div>
+
+                <div className="sidebar-field">
+                  <label>Ortam Koşulu</label>
+                  <select
+                    className="sidebar-select"
+                    value={channelCfg.environment}
+                    disabled={sixGMode !== 'local'}
+                    onChange={(e) =>
+                      applyChannelUpdate({
+                        environment: e.target.value as ChannelConfig['environment'],
+                      })
+                    }
                   >
-                    Ağ Çöküşü
-                  </button>
+                    <option value="los">Açık Görüş (LoS)</option>
+                    <option value="nlos">Bina Engeli (NLoS)</option>
+                    <option value="rain">Yoğun Yağmur</option>
+                    <option value="outage">Afet Çöküşü (Fallback)</option>
+                  </select>
                 </div>
 
                 <div className="sidebar-row">
@@ -209,7 +277,7 @@ export function App() {
                     style={{ flex: 1 }}
                     onClick={() => setDiagnosticsOpen(true)}
                   >
-                    <BarChart3 size={13} /> Yol Karşılaştır
+                    <BarChart3 size={13} /> Kanal Bütçesi
                   </button>
                   <button
                     type="button"
@@ -224,7 +292,7 @@ export function App() {
             )}
           </div>
 
-          {/* 2. SIP Santral Hesabı */}
+          {/* 2. Sesli Arama Hesabı (Yerel P2P WebRTC / Harici SIP) */}
           <div className="sidebar-group">
             <button
               type="button"
@@ -233,20 +301,22 @@ export function App() {
             >
               <span className="sidebar-group-title">
                 {openGroups.sip ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                2. SIP Santral Hesabı
+                2. Sesli Arama Bağlantısı
               </span>
               <span
                 className={`sidebar-mini-tag ${
                   snapshot.registrationState === 'registered' ? 'ok' : ''
                 }`}
               >
-                {snapshot.registrationState === 'registered' ? 'KAYITLI' : 'KAPALI'}
+                {snapshot.registrationState === 'registered' ? 'BAĞLI' : 'KAPALI'}
               </span>
             </button>
 
             {openGroups.sip && (
               <div className="sidebar-group-body">
                 <RegisterPanel
+                  phoneMode={phoneMode}
+                  onPhoneModeChange={setPhoneMode}
                   registrationState={snapshot.registrationState}
                   sipDomain={config.sipDomain}
                   apiConfigured={config.apiConfigured}
@@ -319,7 +389,7 @@ export function App() {
                 </div>
 
                 <div className="sidebar-field">
-                  <label>SMS Fallback Telefonu</label>
+                  <label>Acil Fallback Telefonu</label>
                   <input
                     className="sidebar-input"
                     value={translation.targetPhone}
@@ -385,16 +455,15 @@ export function App() {
             </div>
           )}
 
-          {/* Canlı Sayısal Metrik Kartları */}
           <KpiStrip
             telemetry={translation.telemetry}
             subtitles={translation.subtitles}
             cacheHits={translation.cacheHits}
             claudeHits={translation.claudeHits}
+            freeApiHits={translation.freeApiHits}
             sixGMode={sixGMode}
           />
 
-          {/* Zaman Şeridi (Genel Bakış ve Çeviri sekmesinde) */}
           {activeView !== 'phone' && (
             <TransmissionTimeline
               subtitles={translation.subtitles}
@@ -406,7 +475,9 @@ export function App() {
             <div className="workspace-lower">
               <div className="left-stack">
                 <Softphone
+                  phoneMode={phoneMode}
                   snapshot={snapshot}
+                  audioLevel={audioLevel}
                   callDurationSec={callDurationSec}
                   onCall={call}
                   onHangup={hangup}
@@ -416,11 +487,14 @@ export function App() {
                 />
 
                 <LiveStatusPanel
+                  phoneMode={phoneMode}
                   apiConfigured={config.apiConfigured}
                   canCall={snapshot.registrationState === 'registered' && snapshot.callState === 'idle'}
                   currentExtension={snapshot.extension}
+                  localPeers={localPeers}
                   logs={snapshot.logs}
                   refreshSignal={refreshSignal}
+                  fallbackSignal={translation.fallbackSignal}
                   onQuickCall={call}
                 />
               </div>
@@ -446,7 +520,9 @@ export function App() {
           {activeView === 'phone' && (
             <div className="workspace-phone-grid">
               <Softphone
+                phoneMode={phoneMode}
                 snapshot={snapshot}
+                audioLevel={audioLevel}
                 callDurationSec={callDurationSec}
                 onCall={call}
                 onHangup={hangup}
@@ -455,11 +531,14 @@ export function App() {
                 onSendDtmf={sendDtmf}
               />
               <LiveStatusPanel
+                phoneMode={phoneMode}
                 apiConfigured={config.apiConfigured}
                 canCall={snapshot.registrationState === 'registered' && snapshot.callState === 'idle'}
                 currentExtension={snapshot.extension}
+                localPeers={localPeers}
                 logs={snapshot.logs}
                 refreshSignal={refreshSignal}
+                fallbackSignal={translation.fallbackSignal}
                 onQuickCall={call}
               />
             </div>
@@ -490,11 +569,13 @@ export function App() {
         onClose={() => setDiagnosticsOpen(false)}
         apiConfigured={config.apiConfigured}
         claudeConfigured={config.claudeConfigured}
+        fallbackWebhookConfigured={Boolean(config.fallbackWebhookConfigured)}
         sixGMode={sixGMode}
         sixGWsState={translation.sixGWsState}
         telemetry={translation.telemetry}
         cacheHits={translation.cacheHits}
         claudeHits={translation.claudeHits}
+        freeApiHits={translation.freeApiHits}
         subtitles={translation.subtitles}
       />
 

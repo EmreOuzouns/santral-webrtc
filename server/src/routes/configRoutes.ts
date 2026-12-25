@@ -1,5 +1,11 @@
 import { Router } from 'express';
-import { env, hasAnthropicKey, hasNcvavCredentials } from '../config/env.js';
+import {
+  env,
+  hasAnthropicKey,
+  hasFallbackWebhook,
+  hasNcvavCredentials,
+} from '../config/env.js';
+import { localWsHub } from '../services/localWsHub.js';
 import { reportService } from '../services/reportService.js';
 
 export const configRoutes = Router();
@@ -12,12 +18,16 @@ configRoutes.get('/config/webrtc', (_req, res) => {
   res.json({
     wssUrl: env.sipWssUrl,
     sipDomain: env.sipDomain,
+    signalingWsUrl: env.signalingWsUrl,
     stunServers: env.stunServers,
     sixGWsUrl: env.sixGWsUrl,
     sixGApiUrl: env.sixGApiUrl,
     sixGMode: env.sixGMode,
     apiConfigured: hasNcvavCredentials(),
     claudeConfigured: hasAnthropicKey(),
+    freeTranslationAvailable: true,
+    fallbackWebhookConfigured: hasFallbackWebhook(),
+    channelConfig: localWsHub.getChannelConfig(),
   });
 });
 
@@ -39,10 +49,15 @@ configRoutes.get('/health', async (req, res, next) => {
       timestamp: new Date().toISOString(),
       sipWssUrl: env.sipWssUrl,
       sipDomain: env.sipDomain,
+      signalingWsUrl: env.signalingWsUrl,
       sixGApiUrl: env.sixGApiUrl,
       sixGWsUrl: env.sixGWsUrl,
+      sixGMode: env.sixGMode,
       apiConfigured,
       claudeConfigured: hasAnthropicKey(),
+      freeTranslationAvailable: true,
+      fallbackWebhookConfigured: hasFallbackWebhook(),
+      onlineLocalPeers: localWsHub.getOnlinePeers().length,
       ncvavInfo,
     });
   } catch (err) {

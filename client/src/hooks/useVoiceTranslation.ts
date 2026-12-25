@@ -16,15 +16,18 @@ import { ServerSttRecorder } from '../core/ServerSttRecorder';
 import { SpeechToTextEngine } from '../core/SpeechToTextEngine';
 import { TextToSpeechEngine } from '../core/TextToSpeechEngine';
 
+export type SubtitleEngine = 'cache' | 'claude' | 'mymemory' | 'offline' | 'p2p' | '6g';
+
 export interface SubtitleItem {
   id: string;
   direction: 'outgoing' | 'incoming';
   source: string;
-  engine?: 'cache' | 'claude' | '6g';
+  engine?: SubtitleEngine;
   originalText?: string;
   text: string;
   time: string;
   translateLatencyMs?: number;
+  rawPcmBytes?: number;
   sixGStatus?: string;
 }
 
@@ -33,6 +36,12 @@ export function useVoiceTranslation(
   claudeConfigured: boolean,
   serverSttAvailable = false,
   serverTtsAvailable = false,
+  onOutgoingTranslated?: (payload: {
+    originalText: string;
+    translatedText: string;
+    engine: string;
+    latencyMs: number;
+  }) => void,
 ) {
   const [sourceLang, setSourceLang] = useState('tr-TR');
   const [targetLang, setTargetLang] = useState('en-US');
@@ -56,6 +65,10 @@ export function useVoiceTranslation(
   const [subtitles, setSubtitles] = useState<SubtitleItem[]>([]);
   const [cacheHits, setCacheHits] = useState(0);
   const [claudeHits, setClaudeHits] = useState(0);
+  const [freeApiHits, setFreeApiHits] = useState(0);
+  const [fallbackSignal, setFallbackSignal] = useState(0);
+  const outgoingCbRef = useRef(onOutgoingTranslated);
+  outgoingCbRef.current = onOutgoingTranslated;
 
   const sttRef = useRef<SpeechToTextEngine | null>(null);
   const serverSttRef = useRef<ServerSttRecorder | null>(null);
@@ -186,22 +199,40 @@ export function useVoiceTranslation(
           setCacheHits((c) => c + 1);
 
           let sixGStatus = '6G iletimi beklemede';
+          let rawPcmBytes: number | undefined;
           try {
             const sixGRes = await api.transmitToSixG({
               source: 'voice_translation',
               text: cachedText,
-              raw_media_kb: 1200,
               target_phone: phone,
             });
-            const payloadData = sixGRes.data as { sms_fallback?: boolean } | null;
-            sixGStatus = payloadData?.sms_fallback
-              ? `SMS Fallback (${sixGRes.latencyMs}ms)`
-              : sixGRes.ok
+            const payloadData = sixGRes.data as {
+              sms_fallback?: boolean;
+              fallback_status?: string | null;
+              raw_pcm_bytes?: number;
+            } | null;
+            rawPcmBytes = payloadData?.raw_pcm_bytes;
+            if (payloadData?.sms_fallback) {
+              setFallbackSignal((n) => n + 1);
+              sixGStatus =
+                payloadData.fallback_status === 'delivered'
+                  ? `Fallback Teslim (${sixGRes.latencyMs}ms)`
+                  : `Fallback Kuyruk (${sixGRes.latencyMs}ms)`;
+            } else {
+              sixGStatus = sixGRes.ok
                 ? `6G İletildi (${sixGRes.latencyMs}ms)`
                 : `6G HTTP ${sixGRes.status}`;
+            }
           } catch (err) {
             sixGStatus = err instanceof Error ? err.message : '6G iletim hatası';
           }
+
+          outgoingCbRef.current?.({
+            originalText: clean,
+            translatedText: cachedText,
+            engine: 'cache',
+            latencyMs: translateLatencyMs,
+          });
 
           setSubtitles((prev) =>
             [
@@ -214,6 +245,7 @@ export function useVoiceTranslation(
                 text: cachedText,
                 time: new Date().toLocaleTimeString('tr-TR'),
                 translateLatencyMs,
+                rawPcmBytes,
                 sixGStatus,
               },
               ...prev,
@@ -222,32 +254,72 @@ export function useVoiceTranslation(
           return;
         }
 
-        // 2. Katman: Claude API (final SOV->SVO) + POST /api/6g/transmit hattı
+        // 2. Katman: 3 Kademeli Sunucu Çevirisi (Önbellek -> Claude -> Ücretsiz MyMemory) + Fiziksel 6G
         const res = await api.translateAndTransmit({
           text: clean,
           sourceLang: src,
           targetLang: tgt,
-          rawMediaKb: 1200,
           targetPhone: phone,
           context: lastTranslatedRef.current,
         });
         lastTranslatedRef.current = res.translatedText;
 
-        const usedEngine: 'cache' | 'claude' = res.engine === 'cache' ? 'cache' : 'claude';
+        const usedEngine: SubtitleEngine =
+          res.engine === 'cache'
+            ? 'cache'
+            : res.engine === 'claude'
+              ? 'claude'
+              : res.engine === 'offline'
+                ? 'offline'
+                : 'mymemory';
+
         if (usedEngine === 'cache') {
           setCacheHits((c) => c + 1);
-        } else {
+        } else if (usedEngine === 'claude') {
           setClaudeHits((c) => c + 1);
+        } else {
+          setFreeApiHits((c) => c + 1);
         }
         localPhraseCache.remember(res.originalText, res.translatedText, src, tgt);
         recentSentRef.current.set(res.translatedText.trim().toLowerCase(), Date.now());
 
-        const sixGStatus = res.sixG?.ok
-          ? `6G İletildi (${res.sixG.latencyMs}ms)`
-          : res.sixGError || '6G iletimi beklemede';
+        const sixGPayload = res.sixG?.data as {
+          sms_fallback?: boolean;
+          fallback_status?: string | null;
+          raw_pcm_bytes?: number;
+        } | null;
+        if (sixGPayload?.sms_fallback) {
+          setFallbackSignal((n) => n + 1);
+        }
 
-        setSubtitles((prev) =>
-          [
+        const sixGStatus = sixGPayload?.sms_fallback
+          ? sixGPayload.fallback_status === 'delivered'
+            ? `Fallback Teslim (${res.sixG?.latencyMs ?? 0}ms)`
+            : `Fallback Kuyruk (${res.sixG?.latencyMs ?? 0}ms)`
+          : res.sixG?.ok
+            ? `6G İletildi (${res.sixG.latencyMs}ms)`
+            : res.sixGError || '6G iletimi beklemede';
+
+        outgoingCbRef.current?.({
+          originalText: res.originalText,
+          translatedText: res.translatedText,
+          engine: usedEngine,
+          latencyMs: res.translateLatencyMs,
+        });
+
+        setSubtitles((prev) => {
+          const normTranslated = res.translatedText.trim().toLowerCase();
+          // Yerel WS yankısı HTTP yanıtından 1-2ms önce gelmişse tekilleştir
+          const cleaned = prev.filter(
+            (item, idx) =>
+              !(
+                idx < 3 &&
+                item.direction === 'incoming' &&
+                item.engine === '6g' &&
+                item.text.trim().toLowerCase() === normTranslated
+              ),
+          );
+          return [
             {
               id: `out-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
               direction: 'outgoing' as const,
@@ -257,11 +329,12 @@ export function useVoiceTranslation(
               text: res.translatedText,
               time: new Date().toLocaleTimeString('tr-TR'),
               translateLatencyMs: res.translateLatencyMs,
+              rawPcmBytes: sixGPayload?.raw_pcm_bytes,
               sixGStatus,
             },
-            ...prev,
-          ].slice(0, 60),
-        );
+            ...cleaned,
+          ].slice(0, 60);
+        });
 
         if (res.sixGError) {
           setError(res.sixGError);
@@ -472,6 +545,46 @@ export function useVoiceTranslation(
     );
   };
 
+  const pushPeerSubtitle = useCallback(
+    (payload: {
+      from: string;
+      originalText?: string;
+      translatedText: string;
+      engine?: string;
+      latencyMs?: number;
+    }) => {
+      const key = payload.translatedText.trim().toLowerCase();
+      recentSentRef.current.set(key, Date.now());
+
+      setSubtitles((prev) =>
+        [
+          {
+            id: `p2p-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            direction: 'incoming' as const,
+            source: `Dahili ${payload.from}`,
+            engine: 'p2p' as const,
+            originalText: payload.originalText,
+            text: payload.translatedText,
+            time: new Date().toLocaleTimeString('tr-TR'),
+            translateLatencyMs: payload.latencyMs,
+            sixGStatus: 'WebRTC DataChannel',
+          },
+          ...prev,
+        ].slice(0, 60),
+      );
+
+      if (stateRef.current.autoSpeak) {
+        void ttsRef.current.speak(
+          payload.translatedText,
+          stateRef.current.targetLang,
+          stateRef.current.serverTtsAvailable,
+          ttsHooks(),
+        );
+      }
+    },
+    [ttsHooks],
+  );
+
   const reconnectSixG = () => {
     if (sixGWsUrl) {
       wsRef.current?.connect(sixGWsUrl);
@@ -497,6 +610,8 @@ export function useVoiceTranslation(
     subtitles,
     cacheHits,
     claudeHits,
+    freeApiHits,
+    fallbackSignal,
     sttSupported: SpeechToTextEngine.isSupported(),
     ttsSupported: TextToSpeechEngine.isSupported(),
     setSourceLang: handleSourceLangChange,
@@ -511,6 +626,7 @@ export function useVoiceTranslation(
     addCustomPhrase,
     removeCustomPhrase,
     speakNow,
+    pushPeerSubtitle,
     reconnectSixG,
     clearSubtitles: () => setSubtitles([]),
   };

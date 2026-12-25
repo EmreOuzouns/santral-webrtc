@@ -1,16 +1,39 @@
+export interface ChannelConfig {
+  band: 'sub6' | 'mmwave' | 'thz' | 'ntn';
+  distanceM: number;
+  environment: 'los' | 'nlos' | 'rain' | 'outage';
+}
+
 export interface WebRtcConfig {
   wssUrl: string;
   sipDomain: string;
+  signalingWsUrl: string;
   stunServers: string[];
   sixGWsUrl: string;
   sixGApiUrl: string;
   sixGMode?: 'local' | 'remote';
   apiConfigured: boolean;
   claudeConfigured: boolean;
+  freeTranslationAvailable?: boolean;
+  fallbackWebhookConfigured?: boolean;
+  channelConfig?: ChannelConfig;
   serverSttAvailable?: boolean;
   serverTtsAvailable?: boolean;
   voiceCloningAvailable?: boolean;
   activeClonedVoiceId?: string | null;
+}
+
+export interface FallbackLogItem {
+  id: string;
+  time: string;
+  targetPhone: string;
+  text: string;
+  reason: string;
+  snrDb: number;
+  deliveryStatus: 'delivered' | 'queued' | 'failed';
+  httpStatus?: number;
+  latencyMs?: number;
+  error?: string;
 }
 
 export interface RegisterStatusItem {
@@ -58,11 +81,12 @@ export interface TranslateAndTransmitPayload {
 
 export interface TranslateAndTransmitResponse {
   ok: boolean;
-  engine?: 'cache' | 'claude';
+  engine?: 'cache' | 'claude' | 'mymemory' | 'offline';
   originalText: string;
   translatedText: string;
   model: string;
   translateLatencyMs: number;
+  fallbackNotice?: string | null;
   sixG: {
     endpoint: string;
     ok: boolean;
@@ -99,6 +123,9 @@ export const api = {
       ok: boolean;
       apiConfigured: boolean;
       claudeConfigured: boolean;
+      freeTranslationAvailable?: boolean;
+      fallbackWebhookConfigured?: boolean;
+      onlineLocalPeers?: number;
       ncvavInfo?: unknown;
     }>(`/api/health${checkNcvav ? '?checkNcvav=true' : ''}`);
   },
@@ -148,6 +175,7 @@ export const api = {
     signal?: AbortSignal,
   ): Promise<{
     ok: boolean;
+    engine?: string;
     originalText: string;
     translatedText: string;
     latencyMs: number;
@@ -176,10 +204,41 @@ export const api = {
       body: JSON.stringify({
         source: payload.source || 'voice_translation',
         text: payload.text,
-        raw_media_kb: payload.raw_media_kb ?? 1200,
+        raw_media_kb: payload.raw_media_kb,
         target_phone: payload.target_phone || '',
       }),
     });
+  },
+
+  updateSixGChannel(partial: Partial<ChannelConfig>) {
+    return request<{ ok: boolean; config: ChannelConfig; state: unknown }>('/api/6g/channel', {
+      method: 'POST',
+      body: JSON.stringify(partial),
+    });
+  },
+
+  setSixGScenario(scenario: 'normal' | 'outage') {
+    return request<{ ok: boolean; state: unknown }>('/api/6g/scenario', {
+      method: 'POST',
+      body: JSON.stringify({ scenario }),
+    });
+  },
+
+  getFallbackLog() {
+    return request<{ ok: boolean; webhookConfigured: boolean; items: FallbackLogItem[] }>(
+      '/api/6g/fallback-log',
+    );
+  },
+
+  retryFallbackItem(id: string) {
+    return request<{ ok: boolean; item: FallbackLogItem }>(
+      `/api/6g/fallback-log/${encodeURIComponent(id)}/retry`,
+      { method: 'POST' },
+    );
+  },
+
+  clearFallbackLog() {
+    return request<{ ok: boolean }>('/api/6g/fallback-log', { method: 'DELETE' });
   },
 
   listServerPhrases() {
@@ -240,12 +299,5 @@ export const api = {
       throw new Error(data?.detail || data?.error || `Ses klonlama hatası (${res.status})`);
     }
     return data as { ok: boolean; voiceId: string; latencyMs: number };
-  },
-
-  setSixGScenario(scenario: 'normal' | 'outage') {
-    return request<{ ok: boolean; state: unknown }>('/api/6g/scenario', {
-      method: 'POST',
-      body: JSON.stringify({ scenario }),
-    });
   },
 };

@@ -878,9 +878,13 @@ select {
 
 .workspace-lower {
   display: grid;
-  grid-template-columns: 350px 1fr;
+  grid-template-columns: 340px minmax(0, 1fr);
   gap: 16px;
   align-items: start;
+}
+
+.workspace-lower > * {
+  min-width: 0;
 }
 
 .left-stack {
@@ -1561,4 +1565,31 @@ select {
   .kpi-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* ==================== AUDIO METER & PANEL SUBHEADS ==================== */
+
+.audio-meter {
+  height: 6px;
+  margin-top: 10px;
+  border-radius: 999px;
+  background: #dfe9e6;
+  overflow: hidden;
+}
+
+.audio-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #059669, #0f766e, #d97706);
+  transition: width 0.1s linear;
+}
+
+.panel-subhead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
 }

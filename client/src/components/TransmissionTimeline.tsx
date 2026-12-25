@@ -127,7 +127,16 @@ export function TransmissionTimeline({ subtitles, scenario }: TransmissionTimeli
               </div>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 <span className="badge">
-                  Motor: {selected.engine === 'cache' ? 'Önbellek' : selected.engine === 'claude' ? 'Claude' : '6G'}
+                  Motor:{' '}
+                  {selected.engine === 'cache'
+                    ? 'Önbellek'
+                    : selected.engine === 'claude'
+                      ? 'Claude'
+                      : selected.engine === 'mymemory'
+                        ? 'MyMemory'
+                        : selected.engine === 'p2p'
+                          ? 'WebRTC P2P'
+                          : '6G'}
                 </span>
                 <span className="badge">Boyut: {byteSize(selected.text)} B</span>
                 {selected.translateLatencyMs !== undefined && (

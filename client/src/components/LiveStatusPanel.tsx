@@ -1,56 +1,94 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Activity, Phone, PhoneOff, RefreshCw, Terminal, Users } from 'lucide-react';
-import { api, type RegisterStatusItem, type TalkStatusItem } from '../core/api';
+import {
+  Activity,
+  AlertTriangle,
+  Phone,
+  PhoneOff,
+  RefreshCw,
+  RotateCcw,
+  Terminal,
+  Users,
+} from 'lucide-react';
+import {
+  api,
+  type FallbackLogItem,
+  type RegisterStatusItem,
+  type TalkStatusItem,
+} from '../core/api';
+import type { LocalPeerInfo } from '../core/LocalWebRtcEngine';
 import type { SipLogEntry } from '../core/SipPhoneEngine';
+import type { PhoneMode } from '../hooks/useSipPhone';
 
 interface LiveStatusPanelProps {
+  phoneMode: PhoneMode;
   apiConfigured: boolean;
   canCall: boolean;
   currentExtension: string;
+  localPeers: LocalPeerInfo[];
   logs: SipLogEntry[];
   refreshSignal: number;
+  fallbackSignal: number;
   onQuickCall: (extension: string) => void;
 }
 
 export function LiveStatusPanel({
+  phoneMode,
   apiConfigured,
   canCall,
   currentExtension,
+  localPeers,
   logs,
   refreshSignal,
+  fallbackSignal,
   onQuickCall,
 }: LiveStatusPanelProps) {
   const [registered, setRegistered] = useState<RegisterStatusItem[]>([]);
   const [talks, setTalks] = useState<TalkStatusItem[]>([]);
+  const [fallbackItems, setFallbackItems] = useState<FallbackLogItem[]>([]);
+  const [webhookConfigured, setWebhookConfigured] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const fetchStatus = useCallback(async () => {
-    if (!apiConfigured) return;
     setLoading(true);
     setError(null);
     try {
-      const res = await api.getExtensionsStatus();
-      setRegistered(Array.isArray(res.registerstatus) ? res.registerstatus : []);
-      setTalks(Array.isArray(res.extensionstalk) ? res.extensionstalk : []);
+      const fbRes = await api.getFallbackLog();
+      setFallbackItems(fbRes.items || []);
+      setWebhookConfigured(Boolean(fbRes.webhookConfigured));
+
+      if (phoneMode === 'sip' && apiConfigured) {
+        const res = await api.getExtensionsStatus();
+        setRegistered(Array.isArray(res.registerstatus) ? res.registerstatus : []);
+        setTalks(Array.isArray(res.extensionstalk) ? res.extensionstalk : []);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Santral durumu alınamadı.');
+      setError(err instanceof Error ? err.message : 'Durum bilgisi alınamadı.');
     } finally {
       setLoading(false);
     }
-  }, [apiConfigured]);
+  }, [phoneMode, apiConfigured]);
 
   useEffect(() => {
-    fetchStatus();
-  }, [fetchStatus, refreshSignal]);
+    void fetchStatus();
+  }, [fetchStatus, refreshSignal, fallbackSignal]);
 
   const handleApiHangup = async (uniqueid?: string) => {
     if (!uniqueid) return;
     try {
       await api.hangupByUniqueId(uniqueid);
-      fetchStatus();
+      void fetchStatus();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Çağrı sonlandırılamadı.');
+    }
+  };
+
+  const handleRetryFallback = async (id: string) => {
+    try {
+      await api.retryFallbackItem(id);
+      void fetchStatus();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Yeniden gönderilemedi.');
     }
   };
 
@@ -63,83 +101,180 @@ export function LiveStatusPanel({
         <button
           type="button"
           className="btn btn-ghost btn-sm"
-          onClick={fetchStatus}
-          disabled={!apiConfigured || loading}
+          onClick={() => void fetchStatus()}
+          disabled={loading}
         >
           <RefreshCw size={13} /> {loading ? 'Yenileniyor...' : 'Yenile'}
         </button>
       </div>
 
-      {!apiConfigured && (
-        <div className="alert info">
-          <code>.env</code> dosyasında <code>NCVAV_TOKEN</code> henüz tanımlı değil. Token
-          eklediğinizde çevrimiçi dahililer ve canlı görüşmeler burada listelenir.
+      {error && <div className="alert" style={{ marginBottom: 10 }}>{error}</div>}
+
+      {/* Yerel P2P WebRTC Çevrimiçi Dahililer */}
+      {phoneMode === 'local' ? (
+        <div style={{ marginBottom: 14 }}>
+          <div className="panel-subhead">
+            <Users size={14} /> Yerel WebRTC Çevrimiçi Dahililer ({localPeers.length})
+          </div>
+          {localPeers.length === 0 ? (
+            <div className="list-item" style={{ color: 'var(--text-muted)' }}>
+              Henüz bağlı dahili yok. Soldan "Odaya Bağlan" diyerek 101 açın, ikinci sekmede 102 açıp arayın.
+            </div>
+          ) : (
+            <div className="list">
+              {localPeers.map((peer) => (
+                <div className="list-item" key={peer.extension}>
+                  <div>
+                    <strong>
+                      Dahili {peer.extension} ({peer.displayName})
+                    </strong>
+                    <div className="meta">
+                      {peer.inCallWith
+                        ? `Görüşmede -> ${peer.inCallWith}`
+                        : `Bağlandı: ${peer.connectedAt}`}
+                    </div>
+                  </div>
+                  {peer.extension !== currentExtension ? (
+                    <button
+                      type="button"
+                      className="btn btn-success btn-sm"
+                      disabled={!canCall || Boolean(peer.inCallWith)}
+                      onClick={() => onQuickCall(peer.extension)}
+                    >
+                      <Phone size={13} /> Ara
+                    </button>
+                  ) : (
+                    <span className="badge ok">Siz</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
+      ) : (
+        <>
+          <div style={{ marginBottom: 14 }}>
+            <div className="panel-subhead">
+              <Users size={14} /> SIP Çevrimiçi Dahililer ({registered.length})
+            </div>
+            {registered.length === 0 ? (
+              <div className="list-item" style={{ color: 'var(--text-muted)' }}>
+                Kayıtlı SIP dahilisi bulunamadı.
+              </div>
+            ) : (
+              <div className="list">
+                {registered.map((item) => (
+                  <div className="list-item" key={`${item.extension}-${item.registeraddr || ''}`}>
+                    <div>
+                      <strong>Dahili {item.extension}</strong>
+                      <div className="meta">{item.device || item.registeraddr || 'WebRTC / SIP'}</div>
+                    </div>
+                    {item.extension !== currentExtension && (
+                      <button
+                        type="button"
+                        className="btn btn-success btn-sm"
+                        disabled={!canCall}
+                        onClick={() => onQuickCall(item.extension)}
+                      >
+                        <Phone size={13} /> Ara
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div style={{ marginBottom: 14 }}>
+            <div className="panel-subhead">
+              <Activity size={14} /> Aktif SIP Görüşmeleri ({talks.length})
+            </div>
+            {talks.length === 0 ? (
+              <div className="list-item" style={{ color: 'var(--text-muted)' }}>
+                Aktif SIP görüşmesi yok.
+              </div>
+            ) : (
+              <div className="list">
+                {talks.map((t) => (
+                  <div className="list-item" key={t.uniqueid || `${t.extension}-${t.talknumber}`}>
+                    <div>
+                      <strong>
+                        {t.extension} - {t.talknumber}
+                      </strong>
+                      <div className="meta">
+                        {t.direction || 'CALL'} · {t.uniqueid || ''}
+                      </div>
+                    </div>
+                    {t.uniqueid && (
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        onClick={() => void handleApiHangup(t.uniqueid)}
+                      >
+                        <PhoneOff size={13} /> Kapat
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
       )}
 
-      {error && <div className="alert">{error}</div>}
-
-      <div style={{ marginBottom: 16 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.84rem', marginBottom: 8, color: 'var(--muted)' }}>
-          <Users size={15} /> Çevrimiçi Dahililer ({registered.length})
+      {/* Gerçek Fallback Kuyruğu */}
+      <hr className="divider" />
+      <div style={{ marginBottom: 14 }}>
+        <div className="panel-subhead" style={{ justifyContent: 'space-between' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <AlertTriangle size={14} /> Acil Fallback Kuyruğu ({fallbackItems.length})
+          </span>
+          <span className={`badge ${webhookConfigured ? 'ok' : ''}`}>
+            {webhookConfigured ? 'Webhook Aktif' : 'Yerel Kuyruk'}
+          </span>
         </div>
-        {registered.length === 0 ? (
-          <div className="list-item" style={{ color: 'var(--muted)' }}>
-            Kayıtlı çevrimiçi dahili bulunamadı.
+
+        {fallbackItems.length === 0 ? (
+          <div className="list-item" style={{ color: 'var(--text-muted)' }}>
+            Henüz fallback kaydı yok. Afet çöküşü veya SNR &lt; 0 dB durumunda mesajlar burada toplanır.
           </div>
         ) : (
           <div className="list">
-            {registered.map((item) => (
-              <div className="list-item" key={`${item.extension}-${item.registeraddr || ''}`}>
-                <div>
-                  <strong>Dahili {item.extension}</strong>
-                  <div className="meta">{item.device || item.registeraddr || 'WebRTC / SIP'}</div>
-                </div>
-                {item.extension !== currentExtension && (
-                  <button
-                    type="button"
-                    className="btn btn-success btn-sm"
-                    disabled={!canCall}
-                    onClick={() => onQuickCall(item.extension)}
-                  >
-                    <Phone size={13} /> Ara
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div style={{ marginBottom: 16 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.84rem', marginBottom: 8, color: 'var(--muted)' }}>
-          <Activity size={15} /> Aktif Görüşmeler ({talks.length})
-        </div>
-        {talks.length === 0 ? (
-          <div className="list-item" style={{ color: 'var(--muted)' }}>
-            Şu anda aktif görüşme yok.
-          </div>
-        ) : (
-          <div className="list">
-            {talks.map((t) => (
-              <div className="list-item" key={t.uniqueid || `${t.extension}-${t.talknumber}`}>
-                <div>
-                  <strong>
-                    {t.extension} ↔ {t.talknumber}
-                  </strong>
+            {fallbackItems.slice(0, 5).map((item) => (
+              <div className="list-item" key={item.id}>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontWeight: 600, fontSize: '0.78rem' }}>{item.text}</div>
                   <div className="meta">
-                    {t.direction || 'CALL'} · {t.uniqueid || ''}
+                    {item.time} · Hedef: {item.targetPhone} · SNR: {item.snrDb} dB
                   </div>
                 </div>
-                {t.uniqueid && (
-                  <button
-                    type="button"
-                    className="btn btn-danger btn-sm"
-                    onClick={() => handleApiHangup(t.uniqueid)}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                  <span
+                    className={`badge ${
+                      item.deliveryStatus === 'delivered'
+                        ? 'ok'
+                        : item.deliveryStatus === 'failed'
+                          ? 'err'
+                          : 'warn'
+                    }`}
                   >
-                    <PhoneOff size={13} /> Kapat
-                  </button>
-                )}
+                    {item.deliveryStatus === 'delivered'
+                      ? 'TESLİM'
+                      : item.deliveryStatus === 'failed'
+                        ? 'HATA'
+                        : 'KUYRUK'}
+                  </span>
+                  {item.deliveryStatus !== 'delivered' && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => void handleRetryFallback(item.id)}
+                      title="Webhook tekrar dene"
+                    >
+                      <RotateCcw size={12} />
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
           </div>
@@ -147,13 +282,12 @@ export function LiveStatusPanel({
       </div>
 
       <hr className="divider" />
-
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.84rem', marginBottom: 8, color: 'var(--muted)' }}>
-        <Terminal size={15} /> SIP / WebRTC Sinyal Logları
+      <div className="panel-subhead">
+        <Terminal size={14} /> Sinyal Kayıtları
       </div>
       <div className="logs">
         {logs.length === 0 ? (
-          <div className="log-row">Henüz olay yok. Bağlantı kurduğunuzda SIP olayları burada görünür.</div>
+          <div className="log-row">Henüz olay yok. Bağlantı kurduğunuzda kayıtlar burada görünür.</div>
         ) : (
           logs.map((entry) => (
             <div key={entry.id} className={`log-row ${entry.level}`}>

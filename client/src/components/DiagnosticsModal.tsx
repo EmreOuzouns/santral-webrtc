@@ -9,11 +9,13 @@ interface DiagnosticsModalProps {
   onClose: () => void;
   apiConfigured: boolean;
   claudeConfigured: boolean;
+  fallbackWebhookConfigured: boolean;
   sixGMode: 'local' | 'remote';
   sixGWsState: SixGWsState;
   telemetry: SixGTelemetry | null;
   cacheHits: number;
   claudeHits: number;
+  freeApiHits: number;
   subtitles: SubtitleItem[];
 }
 
@@ -31,11 +33,13 @@ export function DiagnosticsModal({
   onClose,
   apiConfigured,
   claudeConfigured,
+  fallbackWebhookConfigured,
   sixGMode,
   sixGWsState,
   telemetry,
   cacheHits,
   claudeHits,
+  freeApiHits,
   subtitles,
 }: DiagnosticsModalProps) {
   const [testing, setTesting] = useState(false);
@@ -45,11 +49,18 @@ export function DiagnosticsModal({
 
   const cacheItems = subtitles.filter((s) => s.engine === 'cache');
   const claudeItems = subtitles.filter((s) => s.engine === 'claude');
-  const lastText = subtitles[0]?.text || 'Acil yardim gerekiyor';
+  const freeItems = subtitles.filter((s) => s.engine === 'mymemory' || s.engine === 'offline');
+
+  const lastSub = subtitles[0];
+  const lastText = lastSub?.text || 'Emergency help is needed';
   const payloadBytes = new TextEncoder().encode(lastText).length;
-  const rawAudioBytes = 1200 * 1024;
-  const savingPct = Math.max(0, Math.min(99.9, (1 - payloadBytes / rawAudioBytes) * 100));
-  const textBarWidth = Math.max(2, (payloadBytes / rawAudioBytes) * 100);
+  const wordCount = Math.max(1, lastText.trim().split(/\s+/).length);
+  const estSec = Math.max(0.8, wordCount / 2.4);
+  const rawPcmBytes = lastSub?.rawPcmBytes || Math.round(estSec * 32000);
+  const opusBytes = Math.round(estSec * 3000);
+  const savingVsPcm = Math.max(0, Math.min(99.99, (1 - payloadBytes / rawPcmBytes) * 100));
+  const opusBarW = Math.max(24, (opusBytes / rawPcmBytes) * 640);
+  const textBarW = Math.max(10, (payloadBytes / rawPcmBytes) * 640);
 
   const runHealthCheck = async () => {
     setTesting(true);
@@ -57,9 +68,9 @@ export function DiagnosticsModal({
     try {
       const res = await api.checkHealth(apiConfigured);
       setHealthText(
-        `API yanıt verdi. NCVAV: ${res.apiConfigured ? 'Hazır' : 'Token eksik'}, Claude: ${
-          res.claudeConfigured ? 'Hazır' : 'Key eksik'
-        }.`,
+        `API aktif. Yerel WebRTC dahili: ${res.onlineLocalPeers ?? 0}, Ücretsiz Çeviri: Hazır, Webhook: ${
+          res.fallbackWebhookConfigured ? 'Aktif' : 'Yerel Kuyruk'
+        }, NCVAV: ${res.apiConfigured ? 'Hazır' : 'Opsiyonel'}.`,
       );
     } catch (err) {
       setHealthText(err instanceof Error ? err.message : 'Sağlık kontrolü başarısız.');
@@ -73,15 +84,15 @@ export function DiagnosticsModal({
       className="modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="İletim ve Sistem Karşılaştırması"
+      aria-label="İletim ve Fiziksel 6G Karşılaştırması"
       onClick={onClose}
     >
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div>
-            <h2>İletim ve Çeviri Karşılaştırması</h2>
+            <h2>İletim ve Fiziksel 6G Kanal Karşılaştırması</h2>
             <p>
-              Yerel önbellek, Claude API, 6G simülatörü ve SMS Fallback metriklerinin bu oturumdaki özeti.
+              3 kademeli çeviri motoru (Önbellek, Claude, MyMemory), fiziksel FSPL/Shannon hesabı ve gerçek PCM veri boyutu özeti.
             </p>
           </div>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="Kapat">
@@ -90,60 +101,60 @@ export function DiagnosticsModal({
         </div>
 
         <div className="modal-section">
-          <h3>Yol Karşılaştırması</h3>
+          <h3>Çeviri Motoru ve Kanal Karşılaştırması</h3>
           <div className="table-wrap">
             <table className="data-table">
               <thead>
                 <tr>
                   <th>Metrik</th>
                   <th>Yerel Önbellek</th>
+                  <th>Ücretsiz Yedek</th>
                   <th>Claude API</th>
-                  <th>6G Kanalı</th>
-                  <th>SMS Fallback</th>
+                  <th>Fiziksel 6G Hattı</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
                   <td><strong>Ortalama Gecikme</strong></td>
                   <td className="mono">{cacheItems.length ? avgLatency(cacheItems) : '< 5 ms'}</td>
+                  <td className="mono">{freeItems.length ? avgLatency(freeItems) : '250-700 ms'}</td>
                   <td className="mono">{claudeItems.length ? avgLatency(claudeItems) : '350-900 ms'}</td>
                   <td className="mono">
                     {telemetry?.latencyMs !== undefined && telemetry?.latencyMs !== null
-                      ? `${telemetry.latencyMs.toFixed(1)} ms`
-                      : '1.8 ms'}
+                      ? `${telemetry.latencyMs.toFixed(2)} ms`
+                      : '-'}
                   </td>
-                  <td className="mono">~42 ms (simüle)</td>
                 </tr>
                 <tr>
                   <td><strong>Oturum Kullanımı</strong></td>
                   <td className="mono">{cacheHits}</td>
+                  <td className="mono">{freeApiHits}</td>
                   <td className="mono">{claudeHits}</td>
-                  <td className="mono">{subtitles.length} paket</td>
-                  <td className="mono">{telemetry?.scenario === 'outage' ? 'Aktif' : 'Beklemede'}</td>
+                  <td className="mono">{telemetry?.layer || '-'}</td>
                 </tr>
                 <tr>
-                  <td><strong>Bağımlılık</strong></td>
-                  <td>Tarayıcı belleği</td>
+                  <td><strong>Kanal Bütçesi</strong></td>
+                  <td>Tarayıcı RAM</td>
+                  <td>MyMemory REST</td>
                   <td>Anthropic API</td>
-                  <td>{sixGMode === 'local' ? 'Yerel WebSocket' : 'Uzak 6G Servisi'}</td>
-                  <td>Hedef telefon numarası</td>
+                  <td className="mono">
+                    FSPL {telemetry?.fsplDb ?? '-'} dB · SNR {telemetry?.snrDb ?? '-'} dB
+                  </td>
                 </tr>
                 <tr className="highlight-row">
                   <td><strong>Durum</strong></td>
                   <td><span className="badge ok">HAZIR</span></td>
+                  <td><span className="badge ok">ANAHTARSIZ</span></td>
                   <td>
                     <span className={`badge ${claudeConfigured ? 'ok' : 'warn'}`}>
-                      {claudeConfigured ? 'HAZIR' : 'KEY EKSİK'}
+                      {claudeConfigured ? 'TANIMLI' : 'OPSİYONEL'}
                     </span>
                   </td>
                   <td>
-                    <span className={`badge ${sixGWsState === 'connected' ? 'ok' : 'warn'}`}>
-                      {sixGWsState === 'connected' ? 'BAĞLI' : sixGWsState.toUpperCase()}
-                    </span>
-                  </td>
-                  <td>
-                    <span className={`badge ${telemetry?.scenario === 'outage' ? 'err' : ''}`}>
-                      {telemetry?.scenario === 'outage' ? 'ÇÖKÜŞ MODU' : 'NORMAL'}
+                    <span className={`badge ${telemetry?.scenario === 'outage' ? 'err' : 'ok'}`}>
+                      {telemetry?.scenario === 'outage'
+                        ? 'FALLBACK'
+                        : `${telemetry?.capacityMbps ?? 0} Mbps`}
                     </span>
                   </td>
                 </tr>
@@ -153,35 +164,35 @@ export function DiagnosticsModal({
         </div>
 
         <div className="modal-section">
-          <h3>Veri Boyutu Karşılaştırması (Ham Ses vs Anlamsal Metin)</h3>
+          <h3>Veri Boyutu Karşılaştırması (Gerçek Konuşma Süresi: {estSec.toFixed(1)} sn)</h3>
           <p className="card-hint" style={{ marginBottom: 10 }}>
-            Örnek paket: <span className="mono">{payloadBytes} bayt</span> metin, <span className="mono">1200 KB</span> ham ses yerine iletildi (%{savingPct.toFixed(2)} tasarruf).
+            Örnek metin: <span className="mono">{payloadBytes} bayt</span>, 16 kHz PCM ham sese göre (
+            <span className="mono">{(rawPcmBytes / 1024).toFixed(1)} KB</span>) %{savingVsPcm.toFixed(2)} tasarruf.
           </p>
           <svg
-            viewBox="0 0 640 84"
+            viewBox="0 0 640 122"
             width="100%"
-            height="84"
+            height="122"
             role="img"
-            aria-label="Ham ses ve metin veri boyutu karşılaştırması"
+            aria-label="Ham PCM ses, Opus ses ve anlamsal metin boyutu karşılaştırması"
           >
-            <text x="0" y="16" fontSize="12" fill="#4c6261" fontWeight="600">
-              Ham Ses (1200 KB)
+            <text x="0" y="15" fontSize="12" fill="#4c6261" fontWeight="600">
+              Ham 16 kHz PCM Ses ({(rawPcmBytes / 1024).toFixed(1)} KB)
             </text>
-            <rect x="0" y="24" width="640" height="14" rx="7" fill="#d7e1de" />
-            <rect x="0" y="24" width="640" height="14" rx="7" fill="#c2410c" opacity="0.82" />
+            <rect x="0" y="23" width="640" height="13" rx="6" fill="#d7e1de" />
+            <rect x="0" y="23" width="640" height="13" rx="6" fill="#c2410c" opacity="0.82" />
 
-            <text x="0" y="58" fontSize="12" fill="#4c6261" fontWeight="600">
-              Gönderilen Metin ({payloadBytes} bayt)
+            <text x="0" y="57" fontSize="12" fill="#4c6261" fontWeight="600">
+              Sıkıştırılmış 24 kbps Opus Ses ({(opusBytes / 1024).toFixed(1)} KB)
             </text>
-            <rect x="0" y="66" width="640" height="14" rx="7" fill="#d7e1de" />
-            <rect
-              x="0"
-              y="66"
-              width={Math.max(14, (textBarWidth / 100) * 640)}
-              height="14"
-              rx="7"
-              fill="#0f766e"
-            />
+            <rect x="0" y="65" width="640" height="13" rx="6" fill="#d7e1de" />
+            <rect x="0" y="65" width={opusBarW} height="13" rx="6" fill="#d97706" />
+
+            <text x="0" y="99" fontSize="12" fill="#4c6261" fontWeight="600">
+              Gönderilen Anlamsal Metin ({payloadBytes} bayt)
+            </text>
+            <rect x="0" y="107" width="640" height="13" rx="6" fill="#d7e1de" />
+            <rect x="0" y="107" width={textBarW} height="13" rx="6" fill="#0f766e" />
           </svg>
         </div>
 
@@ -198,14 +209,17 @@ export function DiagnosticsModal({
             </button>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <span className={`badge ${apiConfigured ? 'ok' : 'warn'}`}>
-              <Activity size={12} /> NCVAV: {apiConfigured ? 'Hazır' : 'Token Eksik'}
-            </span>
-            <span className={`badge ${claudeConfigured ? 'ok' : 'warn'}`}>
-              Claude API: {claudeConfigured ? 'Hazır' : 'Key Eksik'}
+            <span className="badge ok">
+              <Activity size={12} /> Yerel WebRTC + Ücretsiz Çeviri: Hazır
             </span>
             <span className={`badge ${sixGWsState === 'connected' ? 'ok' : 'warn'}`}>
               6G WS ({sixGMode}): {sixGWsState}
+            </span>
+            <span className={`badge ${fallbackWebhookConfigured ? 'ok' : ''}`}>
+              Fallback: {fallbackWebhookConfigured ? 'Webhook Aktif' : 'Yerel Kuyruk'}
+            </span>
+            <span className={`badge ${apiConfigured ? 'ok' : ''}`}>
+              NCVAV SIP: {apiConfigured ? 'Hazır' : 'Opsiyonel'}
             </span>
           </div>
           {healthText && (

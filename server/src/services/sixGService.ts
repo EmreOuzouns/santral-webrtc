@@ -1,10 +1,12 @@
 import { env } from '../config/env.js';
+import { computeSemComMetrics } from './channelModel.js';
+import { fallbackService } from './fallbackService.js';
 import { localWsHub } from './localWsHub.js';
 
 export interface SixGTransmitPayload {
   source: 'voice_translation' | 'lip_reading';
   text: string;
-  raw_media_kb: number;
+  raw_media_kb?: number;
   target_phone?: string;
 }
 
@@ -18,42 +20,64 @@ export interface SixGTransmitResult {
 
 export const sixGService = {
   /**
-   * 6G iletim çağrısı.
-   * SIXG_MODE=local iken harici sunucuya ihtiyaç duymadan yerel simülatörde
-   * SemCom tasarrufunu hesaplar ve bağlı WebSocket istemcilerine yayınlar.
+   * 6G fiziksel kanal ve SemCom iletimi.
+   * Yerel modda gerçek FSPL/SNR/Shannon hesabı ve kelime süresine göre
+   * 16 kHz PCM ses boyutu vs UTF-8 metin boyutu hesabı yapar.
+   * Ağ çöküşünde veya SNR < 0 dB durumunda gerçek Fallback kuyruğu/Webhook devreye girer.
    */
   async transmit(payload: SixGTransmitPayload): Promise<SixGTransmitResult> {
     const startedAt = Date.now();
-    const rawMediaKb = Number(payload.raw_media_kb) > 0 ? Number(payload.raw_media_kb) : 1200;
     const targetPhone = payload.target_phone?.trim() || '';
 
     if (env.sixGMode === 'local') {
-      const textBytes = Buffer.byteLength(payload.text, 'utf8');
-      const rawBytes = rawMediaKb * 1024;
-      const savingPct = Math.max(0, Math.min(99.9, (1 - textBytes / rawBytes) * 100));
-      const telemetry = localWsHub.recordTransmission(savingPct);
-      const isOutage = telemetry.scenario === 'outage';
-      const usedFallback = isOutage && Boolean(targetPhone);
+      const semcom = computeSemComMetrics(payload.text);
+      const channel = localWsHub.recordTransmission(semcom.semComSavingPct);
+      const usedFallback = channel.isFallback;
+
+      let fallbackRecord = null;
+      if (usedFallback) {
+        fallbackRecord = await fallbackService.dispatch({
+          text: payload.text,
+          targetPhone,
+          reason:
+            channel.environment === 'outage'
+              ? 'Afet çöküşü modu aktif'
+              : `Düşük SNR (${channel.snrDb} dB)`,
+          snrDb: channel.snrDb,
+        });
+      }
 
       const message = {
         source: payload.source,
         text: payload.text,
-        layer: usedFallback ? 'SMS Fallback' : telemetry.layer,
-        latency_ms: telemetry.latencyMs,
-        snr_db: telemetry.snrDb,
-        packet_loss_pct: telemetry.packetLossPct,
-        semcom_saving_pct: Number(savingPct.toFixed(2)),
-        scenario: telemetry.scenario,
-        raw_media_kb: rawMediaKb,
-        payload_bytes: textBytes,
+        band: channel.band,
+        band_label: channel.bandLabel,
+        frequency_ghz: channel.frequencyGhz,
+        distance_m: channel.distanceM,
+        environment: channel.environment,
+        layer: usedFallback ? 'Fallback (Webhook / SMS)' : channel.layer,
+        fspl_db: channel.fsplDb,
+        total_path_loss_db: channel.totalPathLossDb,
+        snr_db: channel.snrDb,
+        capacity_mbps: channel.capacityMbps,
+        latency_ms: channel.latencyMs,
+        packet_loss_pct: channel.packetLossPct,
+        semcom_saving_pct: semcom.semComSavingPct,
+        vs_opus_saving_pct: semcom.vsOpusSavingPct,
+        raw_pcm_bytes: semcom.rawPcmBytes,
+        opus_24k_bytes: semcom.opus24kBytes,
+        estimated_speech_sec: semcom.estimatedSpeechSec,
+        payload_bytes: semcom.payloadBytes,
+        scenario: channel.scenario,
         sms_fallback: usedFallback,
-        target_phone: usedFallback ? targetPhone : '',
+        fallback_status: fallbackRecord?.deliveryStatus || null,
+        target_phone: targetPhone,
       };
 
-      localWsHub.broadcast({ type: 'message', data: message });
+      localWsHub.broadcastSixG({ type: 'message', data: message });
 
       return {
-        endpoint: 'local://6g-simulator/api/6g/transmit',
+        endpoint: 'local://6g-physics/api/6g/transmit',
         ok: true,
         status: 200,
         latencyMs: Date.now() - startedAt,
@@ -61,6 +85,7 @@ export const sixGService = {
           mode: 'local',
           delivered: true,
           ...message,
+          fallbackRecord,
         },
       };
     }
@@ -69,7 +94,7 @@ export const sixGService = {
     const body: Record<string, unknown> = {
       source: payload.source,
       text: payload.text,
-      raw_media_kb: rawMediaKb,
+      raw_media_kb: payload.raw_media_kb ?? 1200,
       target_phone: targetPhone,
     };
 

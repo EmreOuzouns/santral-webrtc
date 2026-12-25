@@ -7,6 +7,7 @@ interface KpiStripProps {
   subtitles: SubtitleItem[];
   cacheHits: number;
   claudeHits: number;
+  freeApiHits: number;
   sixGMode: 'local' | 'remote';
 }
 
@@ -25,11 +26,18 @@ function buildSparklinePoints(values: number[], width: number, height: number): 
     .join(' ');
 }
 
+function formatCapacity(mbps: number | null | undefined): string {
+  if (mbps === null || mbps === undefined) return '-';
+  if (mbps >= 1000) return `${(mbps / 1000).toFixed(2)} Gbps`;
+  return `${mbps.toFixed(0)} Mbps`;
+}
+
 export function KpiStrip({
   telemetry,
   subtitles,
   cacheHits,
   claudeHits,
+  freeApiHits,
   sixGMode,
 }: KpiStripProps) {
   const latencies = subtitles
@@ -43,14 +51,14 @@ export function KpiStrip({
       : null;
 
   const sparkValues = [...latencies].slice(0, 10).reverse();
-  const sparkPoints = buildSparklinePoints(sparkValues, 130, 30);
+  const sparkPoints = buildSparklinePoints(sparkValues, 120, 30);
 
   const latencyTone =
     latestLatency === undefined
       ? ''
       : latestLatency < 100
         ? 'ok'
-        : latestLatency < 500
+        : latestLatency < 600
           ? 'warn'
           : 'err';
 
@@ -60,8 +68,11 @@ export function KpiStrip({
     (sum, s) => sum + new TextEncoder().encode(s.text).length,
     0,
   );
+  const totalRawPcmKb = Math.round(
+    subtitles.reduce((sum, s) => sum + (s.rawPcmBytes || 0), 0) / 1024,
+  );
 
-  const totalTranslations = cacheHits + claudeHits;
+  const totalTranslations = cacheHits + claudeHits + freeApiHits;
   const cacheRatio =
     totalTranslations > 0 ? Math.round((cacheHits / totalTranslations) * 100) : 0;
 
@@ -78,7 +89,7 @@ export function KpiStrip({
               ? 'Bekleniyor'
               : latestLatency < 100
                 ? 'Hızlı'
-                : latestLatency < 500
+                : latestLatency < 600
                   ? 'Orta'
                   : 'Yavaş'}
           </span>
@@ -90,7 +101,7 @@ export function KpiStrip({
             <span className="kpi-unit">ms</span>
           </div>
           {sparkValues.length > 0 && (
-            <svg width="130" height="30" viewBox="0 0 130 30" className="kpi-sparkline" aria-hidden="true">
+            <svg width="120" height="30" viewBox="0 0 120 30" className="kpi-sparkline" aria-hidden="true">
               <polyline
                 fill="none"
                 stroke="#0f766e"
@@ -109,14 +120,14 @@ export function KpiStrip({
         </div>
       </article>
 
-      {/* 2. 6G Kanal Kalitesi */}
+      {/* 2. Fiziksel 6G Kanalı (FSPL + SNR + Shannon) */}
       <article className={`kpi-card ${isOutage ? 'kpi-card-danger' : ''}`}>
         <div className="kpi-top">
           <span className="kpi-label">
-            <Radio size={14} /> 6G Kanal Kalitesi
+            <Radio size={14} /> Fiziksel 6G Kanal
           </span>
           <span className={`badge ${isOutage ? 'err' : 'ok'}`}>
-            {isOutage ? 'ÇÖKÜŞ' : sixGMode === 'local' ? 'YEREL 6G' : 'UZAK 6G'}
+            {isOutage ? 'FALLBACK' : sixGMode === 'local' ? `${telemetry?.frequencyGhz ?? 140} GHz` : 'UZAK 6G'}
           </span>
         </div>
 
@@ -128,17 +139,18 @@ export function KpiStrip({
             <span className="kpi-unit">dB</span>
           </div>
           <div className="kpi-submetric">
-            <span className="mono">
-              {telemetry?.latencyMs !== undefined && telemetry?.latencyMs !== null
-                ? `${telemetry.latencyMs.toFixed(1)} ms`
-                : '-'}
-            </span>
-            <span className="kpi-sublabel">Hat gecikmesi</span>
+            <span className="mono">{formatCapacity(telemetry?.capacityMbps)}</span>
+            <span className="kpi-sublabel">Shannon kapasite</span>
           </div>
         </div>
 
         <div className="kpi-foot">
-          <span>Katman: {telemetry?.layer || 'Bağlanıyor'}</span>
+          <span>
+            Yol Kaybı:{' '}
+            {telemetry?.totalPathLossDb !== undefined && telemetry?.totalPathLossDb !== null
+              ? `${telemetry.totalPathLossDb} dB`
+              : '-'}
+          </span>
           <span>
             Kayıp:{' '}
             {telemetry?.packetLossPct !== undefined && telemetry?.packetLossPct !== null
@@ -148,13 +160,15 @@ export function KpiStrip({
         </div>
       </article>
 
-      {/* 3. SemCom Veri Tasarrufu */}
+      {/* 3. Dinamik SemCom Veri Tasarrufu */}
       <article className="kpi-card">
         <div className="kpi-top">
           <span className="kpi-label">
             <ShieldCheck size={14} /> SemCom Tasarrufu
           </span>
-          <span className="badge ok">1200 KB baz</span>
+          <span className="badge ok">
+            {totalRawPcmKb > 0 ? `${totalRawPcmKb} KB PCM` : '32 KB/sn baz'}
+          </span>
         </div>
 
         <div className="kpi-value-row">
@@ -176,11 +190,11 @@ export function KpiStrip({
         </div>
       </article>
 
-      {/* 4. Önbellek / Claude Dağılımı */}
+      {/* 4. 3 Kademeli Çeviri Motor Dağılımı */}
       <article className="kpi-card">
         <div className="kpi-top">
           <span className="kpi-label">
-            <Cpu size={14} /> Motor Dağılımı
+            <Cpu size={14} /> Çeviri Motorları
           </span>
           <span className="badge">{totalTranslations} çeviri</span>
         </div>
@@ -192,9 +206,9 @@ export function KpiStrip({
           </div>
           <div className="kpi-submetric">
             <span className="mono">
-              {cacheHits} / {claudeHits}
+              {cacheHits} / {claudeHits} / {freeApiHits}
             </span>
-            <span className="kpi-sublabel">Önbellek / Claude</span>
+            <span className="kpi-sublabel">Önb. / Claude / Ücretsiz</span>
           </div>
         </div>
 

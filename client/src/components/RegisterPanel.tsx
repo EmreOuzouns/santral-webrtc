@@ -2,8 +2,11 @@ import { useState, type FormEvent } from 'react';
 import { LogIn, LogOut, Plus } from 'lucide-react';
 import { api } from '../core/api';
 import type { RegistrationState } from '../core/SipPhoneEngine';
+import type { PhoneMode } from '../hooks/useSipPhone';
 
 interface RegisterPanelProps {
+  phoneMode: PhoneMode;
+  onPhoneModeChange: (mode: PhoneMode) => void;
   registrationState: RegistrationState;
   sipDomain: string;
   apiConfigured: boolean;
@@ -15,12 +18,14 @@ interface RegisterPanelProps {
 const STATE_LABELS: Record<RegistrationState, { text: string; color: string }> = {
   disconnected: { text: 'Çevrimdışı', color: '#a6c4c2' },
   connecting: { text: 'Bağlanıyor...', color: '#fcd34d' },
-  connected: { text: 'WSS Bağlı', color: '#fcd34d' },
+  connected: { text: 'WS Bağlı', color: '#fcd34d' },
   registered: { text: 'Kayıtlı', color: '#6ee7b7' },
-  registration_failed: { text: 'Kayıt Hatası', color: '#fca5a5' },
+  registration_failed: { text: 'Bağlantı Hatası', color: '#fca5a5' },
 };
 
 export function RegisterPanel({
+  phoneMode,
+  onPhoneModeChange,
   registrationState,
   sipDomain,
   apiConfigured,
@@ -48,7 +53,8 @@ export function RegisterPanel({
 
   const handleLogin = (e: FormEvent) => {
     e.preventDefault();
-    if (!extension.trim() || !password.trim()) return;
+    if (!extension.trim()) return;
+    if (phoneMode === 'sip' && !password.trim()) return;
     onConnect(extension.trim(), password.trim(), displayName.trim() || undefined);
   };
 
@@ -83,8 +89,25 @@ export function RegisterPanel({
 
   return (
     <div className="sidebar-block">
+      <div className="segmented">
+        <button
+          type="button"
+          className={`segmented-btn ${phoneMode === 'local' ? 'active' : ''}`}
+          onClick={() => onPhoneModeChange('local')}
+        >
+          Yerel WebRTC
+        </button>
+        <button
+          type="button"
+          className={`segmented-btn ${phoneMode === 'sip' ? 'active' : ''}`}
+          onClick={() => onPhoneModeChange('sip')}
+        >
+          Harici SIP
+        </button>
+      </div>
+
       <div className="sidebar-status-row">
-        <span>SIP ({sipDomain})</span>
+        <span>{phoneMode === 'local' ? 'Yerel P2P (Şifresiz)' : `SIP (${sipDomain})`}</span>
         <strong style={{ color: statusMeta.color }}>{statusMeta.text}</strong>
       </div>
 
@@ -101,18 +124,20 @@ export function RegisterPanel({
           />
         </div>
 
-        <div className="sidebar-field">
-          <label>SIP Şifresi</label>
-          <input
-            className="sidebar-input"
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Santral şifresi"
-            disabled={isConnected}
-            required
-          />
-        </div>
+        {phoneMode === 'sip' && (
+          <div className="sidebar-field">
+            <label>SIP Şifresi</label>
+            <input
+              className="sidebar-input"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Santral şifresi"
+              disabled={isConnected}
+              required
+            />
+          </div>
+        )}
 
         <div className="sidebar-field">
           <label>Görünen Ad</label>
@@ -128,7 +153,7 @@ export function RegisterPanel({
         <div className="sidebar-row">
           {!isConnected ? (
             <button type="submit" className="sidebar-btn-ghost" style={{ flex: 1 }}>
-              <LogIn size={14} /> SIP Bağlan
+              <LogIn size={14} /> {phoneMode === 'local' ? 'Odaya Bağlan' : 'SIP Bağlan'}
             </button>
           ) : (
             <button
@@ -141,7 +166,7 @@ export function RegisterPanel({
             </button>
           )}
 
-          {apiConfigured && (
+          {phoneMode === 'sip' && apiConfigured && (
             <button
               type="button"
               className="sidebar-btn-ghost"
@@ -160,7 +185,7 @@ export function RegisterPanel({
         </div>
       )}
 
-      {showCreate && (
+      {phoneMode === 'sip' && showCreate && (
         <form
           onSubmit={handleCreateExtension}
           style={{
